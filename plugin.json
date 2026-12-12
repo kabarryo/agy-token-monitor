@@ -1,7 +1,7 @@
 {
   "name": "token-monitor",
   "displayName": "Token & 缓存监控",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "实时监控 Antigravity 的 Token 消耗量、Prompt 缓存命中率、闲置掉缓存告警与参考费用折算，提供右侧边栏常驻面板和左侧全页分析仪表盘。",
   "author": {
     "name": "kabarryo",

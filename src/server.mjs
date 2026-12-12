@@ -97,7 +97,7 @@ function formatSummaryText(snap) {
 
 const server = new McpServer({
   name: 'token-monitor',
-  version: '0.2.0',
+  version: '0.2.1',
 });
 
 let cachedHtml = { mtimeMs: 0, text: '' };

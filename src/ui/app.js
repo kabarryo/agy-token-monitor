@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Antigravity Token Monitor', version: '0.2.0' }, {});
+const app = new App({ name: 'Antigravity Token Monitor', version: '0.2.1' }, {});
 
 const state = {
   data: null,
@@ -186,7 +186,7 @@ async function refreshData({ fromAutoPoll = false } = {}) {
   if (caps && caps.serverTools === false) return;
 
   state.isRefreshing = true;
-  updateRefreshButton();
+  if (!fromAutoPoll) updateRefreshButton(true);
 
   try {
     const res = await app.callServerTool({
@@ -208,7 +208,7 @@ async function refreshData({ fromAutoPoll = false } = {}) {
     updateShellChrome();
   } finally {
     state.isRefreshing = false;
-    updateRefreshButton();
+    updateRefreshButton(false);
   }
 }
 
@@ -230,11 +230,14 @@ async function updatePreferences(partial) {
   }
 }
 
-function updateRefreshButton() {
+function updateRefreshButton(busy = false) {
   const btn = document.getElementById('btn-refresh');
+  const icon = document.getElementById('btn-refresh-icon');
   if (btn) {
-    btn.disabled = state.isRefreshing;
-    btn.textContent = state.isRefreshing ? '刷新中…' : '刷新';
+    btn.disabled = busy;
+  }
+  if (icon) {
+    icon.classList.toggle('spinning', busy);
   }
 }
 
@@ -408,7 +411,12 @@ function mountShell() {
           <option value="10">刷新: 10s</option>
           <option value="30">刷新: 30s</option>
         </select>
-        <button id="btn-refresh" class="btn">刷新</button>
+        <button id="btn-refresh" class="btn btn-refresh" title="立即刷新 (R)">
+          <svg id="btn-refresh-icon" class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span>刷新</span>
+        </button>
       </div>
     </div>
 

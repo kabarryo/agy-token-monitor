@@ -1,6 +1,6 @@
 {
   "name": "agy-token-monitor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Real-time Token usage and prompt cache hit rate monitor plugin (MCP App) for Google Antigravity Desktop App.",
   "license": "MIT",
   "author": "kabarryo",

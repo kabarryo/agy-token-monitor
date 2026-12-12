@@ -142,8 +142,29 @@ select, input[type="text"], input[type="search"], button {
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.65;
   cursor: default;
+}
+
+.btn-refresh {
+  flex-shrink: 0;
+  min-width: 58px;
+}
+
+.refresh-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+@keyframes spinOnce {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.refresh-icon.spinning {
+  animation: spinOnce 0.7s linear infinite;
 }
 
 /* Tabs: 4 equal columns so narrow panes never scroll horizontally */

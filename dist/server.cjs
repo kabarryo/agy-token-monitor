@@ -22230,7 +22230,7 @@ function formatSummaryText(snap) {
 }
 var server = new McpServer({
   name: "token-monitor",
-  version: "0.2.0"
+  version: "0.2.1"
 });
 var cachedHtml = { mtimeMs: 0, text: "" };
 function readAppHtmlCached() {
