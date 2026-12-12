@@ -52,7 +52,6 @@ function extractTitleFromUserContent(raw) {
 }
 
 function inferProjectFromLine(d) {
-  // Look for workspace/project paths in tool calls or user metadata
   const candidates = [];
   if (Array.isArray(d.tool_calls)) {
     for (const tc of d.tool_calls) {
@@ -68,15 +67,17 @@ function inferProjectFromLine(d) {
     if (m) candidates.push(m[1].trim());
   }
 
+  const containerNames = new Set([
+    'Projects', 'projects', 'code', 'Code', 'dev', 'Dev',
+    'workspace', 'Workspace', 'repos', 'Repos', 'work', 'Work',
+    'src', 'Documents', 'Desktop',
+  ]);
+
   for (const raw of candidates) {
     const clean = raw.replace(/^["']|["']$/g, '');
-    // Ignore internal .gemini / /tmp paths
     if (!clean.startsWith('/') || clean.includes('/.gemini/') || clean.startsWith('/tmp/')) continue;
-    // Match /Users/<user>/<dir>/<project> or /Users/<user>/<project>
     const parts = clean.split('/').filter(Boolean);
     if (parts.length >= 3 && (parts[0] === 'Users' || parts[0] === 'home')) {
-      // Common workspace roots like ~/Projects/foo, ~/code/foo, ~/dev/foo, ~/workspace/foo, ~/Desktop/foo
-      const containerNames = new Set(['Projects', 'projects', 'code', 'Code', 'dev', 'Dev', 'workspace', 'Workspace', 'repos', 'Repos', 'work', 'Work', 'src', 'Documents', 'Desktop']);
       if (parts.length >= 4 && containerNames.has(parts[2])) {
         return parts[3];
       }
@@ -88,50 +89,99 @@ function inferProjectFromLine(d) {
 
 // Per-file parse cache: filepath -> { key: `${mtimeMs}:${size}`, parsed }
 const fileCache = new Map();
+let indexDirty = false;
+let indexFlushTimer = null;
+let indexFilePath = '';
 
-// Optional ConversationService metadata cache (title / projectId / runState)
-let convMetaCache = { fetchedAt: 0, byId: new Map() };
-
-async function fetchConversationMeta() {
-  const now = Date.now();
-  if (now - convMetaCache.fetchedAt < 15_000) {
-    return convMetaCache.byId;
+export function initDiskIndex(dataDir) {
+  if (!dataDir) return;
+  indexFilePath = path.join(dataDir, 'session-index-v1.json');
+  try {
+    if (!fs.existsSync(indexFilePath)) return;
+    const raw = JSON.parse(fs.readFileSync(indexFilePath, 'utf-8'));
+    if (raw && typeof raw === 'object' && raw.entries) {
+      for (const [fp, entry] of Object.entries(raw.entries)) {
+        if (entry && entry.key && entry.parsed) {
+          fileCache.set(fp, entry);
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupt cache file; will rebuild cleanly
   }
-  convMetaCache.fetchedAt = now;
+}
 
+function scheduleIndexFlush() {
+  if (!indexFilePath) return;
+  indexDirty = true;
+  if (indexFlushTimer) return;
+  indexFlushTimer = setTimeout(() => {
+    indexFlushTimer = null;
+    if (!indexDirty) return;
+    indexDirty = false;
+    try {
+      const entries = {};
+      for (const [k, v] of fileCache.entries()) {
+        entries[k] = v;
+      }
+      fs.mkdirSync(path.dirname(indexFilePath), { recursive: true });
+      fs.writeFileSync(indexFilePath, JSON.stringify({ entries }), 'utf-8');
+    } catch {
+      // Non-fatal
+    }
+  }, 1500);
+  indexFlushTimer.unref?.();
+}
+
+// Non-blocking ConversationService metadata cache (title / projectId / runState)
+let convMetaCache = { fetchedAt: 0, inFlight: false, byId: new Map() };
+
+export function refreshConversationMetaInBackground() {
+  const now = Date.now();
+  if (convMetaCache.inFlight || now - convMetaCache.fetchedAt < 20_000) {
+    return;
+  }
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
-  if (!addr || !csrf) return convMetaCache.byId;
+  if (!addr || !csrf) return;
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 800);
-    const resp = await fetch(`http://${addr}/product.v1.ConversationService/ListConversations`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Connect-Protocol-Version': '1',
-        'x-antigravity-csrf-token': csrf,
-      },
-      body: JSON.stringify({ pageSize: 100, includeArchived: true }),
-      signal: controller.signal,
+  convMetaCache.inFlight = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
+  timer.unref?.();
+
+  fetch(`http://${addr}/product.v1.ConversationService/ListConversations`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1',
+      'x-antigravity-csrf-token': csrf,
+    },
+    body: JSON.stringify({ pageSize: 100, includeArchived: true }),
+    signal: controller.signal,
+  })
+    .then((resp) => (resp.ok ? resp.json() : null))
+    .then((data) => {
+      if (!data) return;
+      const map = new Map();
+      for (const c of data.conversations || []) {
+        if (!c?.id) continue;
+        map.set(c.id, {
+          title: c.annotations?.title || c.state?.summary || '',
+          projectId: c.metadata?.projectId || '',
+          runState: c.state?.runState || '',
+        });
+      }
+      convMetaCache.byId = map;
+      convMetaCache.fetchedAt = Date.now();
+    })
+    .catch(() => {
+      convMetaCache.fetchedAt = Date.now();
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      convMetaCache.inFlight = false;
     });
-    clearTimeout(timer);
-    if (!resp.ok) return convMetaCache.byId;
-    const data = await resp.json();
-    const map = new Map();
-    for (const c of data.conversations || []) {
-      if (!c?.id) continue;
-      const title = c.annotations?.title || c.state?.summary || '';
-      const projectId = c.metadata?.projectId || '';
-      const runState = c.state?.runState || '';
-      map.set(c.id, { title, projectId, runState });
-    }
-    convMetaCache.byId = map;
-  } catch {
-    // Graceful silent fallback when LS API is unavailable
-  }
-  return convMetaCache.byId;
 }
 
 function parseTranscriptFile(filePath, cid, stat) {
@@ -156,6 +206,12 @@ function parseTranscriptFile(filePath, cid, stat) {
 
   for (const line of lines) {
     if (!line || line[0] !== '{') continue;
+
+    // Fast pre-filter: skip JSON.parse on giant GENERIC/tool output lines (~95% of bytes)
+    const isPlanner = line.includes('"PLANNER_RESPONSE"');
+    const needUserTitle = !titleHint && line.includes('"USER_INPUT"');
+    if (!isPlanner && !needUserTitle) continue;
+
     let d;
     try {
       d = JSON.parse(line);
@@ -178,9 +234,6 @@ function parseTranscriptFile(filePath, cid, stat) {
       const model = String(d.model || 'unknown');
       const createdAt = d.created_at || new Date(stat.mtimeMs).toISOString();
       const tsMs = Date.parse(createdAt) || stat.mtimeMs;
-      const toolNames = Array.isArray(d.tool_calls)
-        ? d.tool_calls.map((t) => t?.name).filter(Boolean).slice(0, 4)
-        : [];
 
       modelCounts.set(model, (modelCounts.get(model) || 0) + 1);
       rawSteps.push({
@@ -191,7 +244,6 @@ function parseTranscriptFile(filePath, cid, stat) {
         inputTokens: inp,
         cacheReadTokens: cache,
         outputTokens: out,
-        toolNames,
       });
     }
   }
@@ -218,6 +270,7 @@ function parseTranscriptFile(filePath, cid, stat) {
   };
 
   fileCache.set(filePath, { key: cacheKey, parsed });
+  scheduleIndexFlush();
   return parsed;
 }
 
@@ -230,7 +283,7 @@ function enrichSteps(rawSteps, lowHitThreshold) {
     const hitRate = totalInput > 0 ? (st.cacheReadTokens / totalInput) * 100 : 0;
     const gapSeconds = prevTsMs !== null ? Math.max(0, (st.tsMs - prevTsMs) / 1000) : 0;
 
-    let isColdStart = idx === 0;
+    const isColdStart = idx === 0;
     let coldAlert = false;
     let coldReason = '';
 
@@ -273,7 +326,7 @@ function getRangeCutoffMs(range) {
   }
   if (range === '7d') return Date.now() - 7 * 86400_000;
   if (range === '30d') return Date.now() - 30 * 86400_000;
-  return 0; // 'all'
+  return 0;
 }
 
 function formatLocalDateKey(tsMs) {
@@ -288,8 +341,10 @@ function formatLocalHourKey(tsMs) {
   return `${String(d.getHours()).padStart(2, '0')}:00`;
 }
 
-export async function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAULT_BRAIN_DIR, lowHitThreshold = 50 } = {}) {
-  const convMeta = await fetchConversationMeta();
+export function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAULT_BRAIN_DIR, lowHitThreshold = 50 } = {}) {
+  // Never block on HTTP metadata fetch; kick off background refresh if stale
+  refreshConversationMetaInBackground();
+  const convMeta = convMetaCache.byId;
   const sessions = [];
 
   if (!fs.existsSync(brainDir)) {
@@ -379,17 +434,26 @@ export async function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || 
   return sessions;
 }
 
-export async function buildDashboardSnapshot({
+export function prewarmCache({ dataDir, brainDir } = {}) {
+  initDiskIndex(dataDir);
+  refreshConversationMetaInBackground();
+  try {
+    scanAllSessions({ brainDir });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function buildDashboardSnapshot({
   range = '7d',
   sessionId = '',
   lowHitThreshold = 50,
   prefs = {},
   brainDir,
 } = {}) {
-  const allSessions = await scanAllSessions({ brainDir, lowHitThreshold });
+  const allSessions = scanAllSessions({ brainDir, lowHitThreshold });
   const cutoffMs = getRangeCutoffMs(range);
 
-  // Aggregate metrics across steps in the selected time range
   let totalFreshInput = 0;
   let totalCacheRead = 0;
   let totalOutput = 0;
@@ -434,7 +498,6 @@ export async function buildDashboardSnapshot({
         sAlerts += 1;
       }
 
-      // Time-series bucket
       const bKey = range === 'today' ? formatLocalHourKey(st.tsMs) : formatLocalDateKey(st.tsMs);
       const b = bucketMap.get(bKey) || { label: bKey, sortTs: st.tsMs, freshInput: 0, cacheRead: 0, output: 0, steps: 0 };
       b.freshInput += st.inputTokens;
@@ -444,7 +507,6 @@ export async function buildDashboardSnapshot({
       b.sortTs = Math.min(b.sortTs, st.tsMs);
       bucketMap.set(bKey, b);
 
-      // Model breakdown
       const m = modelMap.get(st.model) || {
         model: st.model,
         freshInput: 0,
@@ -463,7 +525,6 @@ export async function buildDashboardSnapshot({
       modelMap.set(st.model, m);
     }
 
-    // Project breakdown
     const p = projectMap.get(sess.project) || {
       project: sess.project,
       sessions: 0,
@@ -543,7 +604,6 @@ export async function buildDashboardSnapshot({
     })
     .sort((a, b) => b.totalInput - a.totalInput);
 
-  // Pick selected session (requested sessionId, or most recently updated overall)
   let activeSess = sessionId ? allSessions.find((s) => s.id === sessionId) : null;
   if (!activeSess && allSessions.length > 0) {
     activeSess = allSessions[0];
@@ -570,11 +630,10 @@ export async function buildDashboardSnapshot({
         estimatedCostUsd: activeSess.estimatedCostUsd,
         withoutCacheCostUsd: activeSess.withoutCacheCostUsd,
         savedCostUsd: activeSess.savedCostUsd,
-        steps: activeSess.steps.slice(-80),
+        steps: activeSess.steps.slice(-500),
       }
     : null;
 
-  // Compact dropdown list of recent sessions (always from allSessions so user can inspect latest even if range='today' is empty)
   const sessionOptions = allSessions.slice(0, 30).map((s) => ({
     id: s.id,
     shortId: s.shortId,

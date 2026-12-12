@@ -3,7 +3,7 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { buildDashboardSnapshot } from './dataEngine.mjs';
+import { buildDashboardSnapshot, prewarmCache } from './dataEngine.mjs';
 
 const APP_URI = 'ui://token-monitor/app.html';
 const DEFAULT_PREFS = {
@@ -11,6 +11,7 @@ const DEFAULT_PREFS = {
   lowHitThreshold: 50,
   currency: 'USD',
   cnyRate: 7.2,
+  stepWindow: 24,
 };
 
 function parseArgs(argv) {
@@ -42,6 +43,7 @@ function loadPrefs() {
       lowHitThreshold: Number.isFinite(parsed.lowHitThreshold) ? parsed.lowHitThreshold : DEFAULT_PREFS.lowHitThreshold,
       currency: parsed.currency === 'CNY' ? 'CNY' : 'USD',
       cnyRate: Number.isFinite(parsed.cnyRate) && parsed.cnyRate > 0 ? parsed.cnyRate : DEFAULT_PREFS.cnyRate,
+      stepWindow: [0, 12, 24, 48, 96].includes(Number(parsed.stepWindow)) ? Number(parsed.stepWindow) : DEFAULT_PREFS.stepWindow,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -64,6 +66,10 @@ function savePrefs(partial) {
       partial.cnyRate !== undefined && Number(partial.cnyRate) > 0
         ? Number(partial.cnyRate)
         : current.cnyRate,
+    stepWindow:
+      partial.stepWindow !== undefined && [0, 12, 24, 48, 96].includes(Number(partial.stepWindow))
+        ? Number(partial.stepWindow)
+        : current.stepWindow,
   };
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -91,8 +97,24 @@ function formatSummaryText(snap) {
 
 const server = new McpServer({
   name: 'token-monitor',
-  version: '0.1.0',
+  version: '0.2.0',
 });
+
+let cachedHtml = { mtimeMs: 0, text: '' };
+
+function readAppHtmlCached() {
+  try {
+    const st = fs.statSync(HTML_PATH);
+    if (cachedHtml.text && cachedHtml.mtimeMs === st.mtimeMs) {
+      return cachedHtml.text;
+    }
+    const text = fs.readFileSync(HTML_PATH, 'utf-8');
+    cachedHtml = { mtimeMs: st.mtimeMs, text };
+    return text;
+  } catch {
+    return fs.readFileSync(HTML_PATH, 'utf-8');
+  }
+}
 
 // 1. Register MCP App UI HTML resource
 server.registerResource(
@@ -109,7 +131,7 @@ server.registerResource(
     },
   },
   async () => {
-    const html = fs.readFileSync(HTML_PATH, 'utf-8');
+    const html = readAppHtmlCached();
     return {
       contents: [
         {
@@ -204,6 +226,7 @@ server.registerTool(
       lowHitThreshold: z.number().min(10).max(95).optional(),
       currency: z.enum(['USD', 'CNY']).optional(),
       cnyRate: z.number().positive().optional(),
+      stepWindow: z.union([z.literal(0), z.literal(12), z.literal(24), z.literal(48), z.literal(96)]).optional(),
     },
     _meta: {
       ui: {
@@ -223,6 +246,11 @@ server.registerTool(
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  // Pre-warm HTML & session index in background after handshake so first open is instant
+  setImmediate(() => {
+    try { readAppHtmlCached(); } catch {}
+    prewarmCache({ dataDir: DATA_DIR });
+  });
 }
 
 main().catch((err) => {

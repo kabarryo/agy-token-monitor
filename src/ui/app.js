@@ -4,12 +4,13 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Antigravity Token Monitor', version: '0.1.1' }, {});
+const app = new App({ name: 'Antigravity Token Monitor', version: '0.2.0' }, {});
 
 const state = {
   data: null,
+  pendingSnapshot: null,
   activeTab: window.innerWidth >= 720 ? 'overview' : 'live',
-  userPickedTab: false,
+  renderedTab: null,
   viewportWidth: window.innerWidth || 360,
   range: '7d',
   selectedSessionId: '', // '' = auto-follow latest active session
@@ -22,12 +23,17 @@ const state = {
     lowHitThreshold: 50,
     currency: 'USD',
     cnyRate: 7.2,
+    stepWindow: 24,
   },
   isRefreshing: false,
   lastError: '',
   lastFetchedLocal: '',
   timerId: null,
   connected: false,
+  sawToolInput: false,
+  // Tracks whether user has an open native <select> popup or focused <input>
+  selectOpenUntil: 0,
+  activeControlTag: '',
 };
 
 function isNarrow() {
@@ -36,6 +42,14 @@ function isNarrow() {
 
 function isCardTableMode() {
   return state.viewportWidth < 540;
+}
+
+function isControlBusy() {
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'SELECT' || ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+    return true;
+  }
+  return Date.now() < state.selectOpenUntil;
 }
 
 function esc(str) {
@@ -104,8 +118,31 @@ function rateColorCss(rate) {
   return 'var(--color-text-danger, #f87171)';
 }
 
-function applySnapshot(snap) {
+function formatStepReadout(st) {
+  if (!st) return '悬停或点击柱条查看单步详情';
+  const extra = st.coldAlert ? ` · ⚠${st.coldReason}` : '';
+  return `#${st.stepIndex}: 命中 ${st.hitRate.toFixed(1)}% · 缓 ${fmtTokens(st.cacheReadTokens)} / 新 ${fmtTokens(st.inputTokens)} / 出 ${fmtTokens(st.outputTokens)} (${fmtCost(st.estimatedCostUsd)})${extra}`;
+}
+
+function formatSeriesReadout(item) {
+  if (!item) return '悬停或点击柱条查看时段详情';
+  const tot = item.freshInput + item.cacheRead;
+  const rate = tot > 0 ? ((item.cacheRead / tot) * 100).toFixed(1) : '0.0';
+  return `${item.label}: 命中 ${rate}% · 缓 ${fmtTokens(item.cacheRead)} / 新 ${fmtTokens(item.freshInput)} / 出 ${fmtTokens(item.output)} (${item.steps}步)`;
+}
+
+// ---------- Data & Polling ----------
+
+function applySnapshot(snap, { fromAutoPoll = false } = {}) {
   if (!snap || typeof snap !== 'object') return;
+
+  // Never disrupt an open <select> dropdown or focused <input> during background polling
+  if (fromAutoPoll && isControlBusy()) {
+    state.pendingSnapshot = snap;
+    return;
+  }
+
+  state.pendingSnapshot = null;
   state.data = snap;
   if (snap.prefs) {
     state.prefs = { ...state.prefs, ...snap.prefs };
@@ -116,7 +153,16 @@ function applySnapshot(snap) {
   state.lastError = '';
   state.lastFetchedLocal = fmtTimeShort(new Date().toISOString());
   scheduleAutoRefresh();
-  render();
+  updateShellChrome();
+  updateTabView({ isAutoRefresh: fromAutoPoll });
+}
+
+function flushPendingSnapshot() {
+  if (state.pendingSnapshot && !isControlBusy()) {
+    const snap = state.pendingSnapshot;
+    state.pendingSnapshot = null;
+    applySnapshot(snap, { fromAutoPoll: false });
+  }
 }
 
 function scheduleAutoRefresh() {
@@ -127,14 +173,14 @@ function scheduleAutoRefresh() {
   const sec = Number(state.prefs.refreshIntervalSec || 0);
   if (sec > 0 && state.connected) {
     state.timerId = setInterval(() => {
-      if (!state.isRefreshing && !document.hidden) {
-        refreshData();
+      if (!state.isRefreshing && !document.hidden && !isControlBusy()) {
+        refreshData({ fromAutoPoll: true });
       }
     }, sec * 1000);
   }
 }
 
-async function refreshData() {
+async function refreshData({ fromAutoPoll = false } = {}) {
   if (!state.connected || state.isRefreshing) return;
   const caps = app.getHostCapabilities?.();
   if (caps && caps.serverTools === false) return;
@@ -152,14 +198,14 @@ async function refreshData() {
       },
     });
     if (res?.structuredContent) {
-      applySnapshot(res.structuredContent);
+      applySnapshot(res.structuredContent, { fromAutoPoll });
     } else if (res?.isError) {
       state.lastError = '刷新失败，请稍后重试';
-      render();
+      updateShellChrome();
     }
   } catch (err) {
     state.lastError = `刷新异常: ${err?.message || err}`;
-    render();
+    updateShellChrome();
   } finally {
     state.isRefreshing = false;
     updateRefreshButton();
@@ -169,17 +215,18 @@ async function refreshData() {
 async function updatePreferences(partial) {
   state.prefs = { ...state.prefs, ...partial };
   scheduleAutoRefresh();
-  render();
+  updateShellChrome();
+  updateTabView({ forceFullTab: true });
   try {
     await app.callServerTool({
       name: 'save_preferences',
       arguments: partial,
     });
     if (partial.lowHitThreshold !== undefined) {
-      await refreshData();
+      await refreshData({ fromAutoPoll: false });
     }
   } catch {
-    // Keep local UI state even if persist call fails
+    // Keep local UI state even if persist fails
   }
 }
 
@@ -191,24 +238,13 @@ function updateRefreshButton() {
   }
 }
 
-function formatStepReadout(st) {
-  if (!st) return '悬停或点击柱条查看单步详情';
-  const extra = st.coldAlert ? ` · ⚠${st.coldReason}` : '';
-  return `#${st.stepIndex}: 命中 ${st.hitRate.toFixed(1)}% · 缓 ${fmtTokens(st.cacheReadTokens)} / 新 ${fmtTokens(st.inputTokens)} / 出 ${fmtTokens(st.outputTokens)} (${fmtCost(st.estimatedCostUsd)})${extra}`;
-}
-
-function formatSeriesReadout(item) {
-  if (!item) return '悬停或点击柱条查看时段详情';
-  const tot = item.freshInput + item.cacheRead;
-  const rate = tot > 0 ? ((item.cacheRead / tot) * 100).toFixed(1) : '0.0';
-  return `${item.label}: 命中 ${rate}% · 缓 ${fmtTokens(item.cacheRead)} / 新 ${fmtTokens(item.freshInput)} / 出 ${fmtTokens(item.output)} (${item.steps}步)`;
-}
-
 // ---------- Responsive SVG Charts ----------
 
 function getShownSteps(steps) {
-  const maxBars = isNarrow() ? 12 : state.viewportWidth < 600 ? 18 : 28;
-  return (steps || []).slice(-maxBars);
+  const list = steps || [];
+  const win = Number(state.prefs.stepWindow ?? 24);
+  if (win <= 0) return list;
+  return list.slice(-win);
 }
 
 function buildStepChartSvg(steps) {
@@ -218,49 +254,65 @@ function buildStepChartSvg(steps) {
   }
 
   const narrow = isNarrow();
-  const W = narrow ? 280 : 440;
+  const baseW = narrow ? 280 : 440;
   const H = narrow ? 116 : 134;
   const padL = 32;
-  const padR = 6;
+  const padR = 8;
   const padT = 10;
   const padB = 20;
+
+  const minPitch = shown.length <= 24 ? 9 : shown.length <= 48 ? 5 : 4.5;
+  const neededW = Math.ceil(padL + padR + shown.length * minPitch);
+  const isScrollable = neededW > baseW;
+  const W = isScrollable ? neededW : baseW;
+
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const gap = shown.length > 16 ? 3 : 5;
-  const barW = Math.max(8, Math.floor((plotW - gap * (shown.length - 1)) / shown.length));
-  const usedW = barW * shown.length + gap * (shown.length - 1);
-  const startX = padL + Math.max(0, Math.floor((plotW - usedW) / 2));
+  const gap = shown.length > 48 ? 1 : shown.length > 24 ? 1.5 : shown.length > 14 ? 2.5 : 4;
+  const rawBarW = (plotW - gap * Math.max(0, shown.length - 1)) / shown.length;
+  const barW = Math.min(24, Math.max(2.5, rawBarW));
+  const usedW = barW * shown.length + gap * Math.max(0, shown.length - 1);
+  const startX = padL + Math.max(0, (plotW - usedW) / 2);
 
   const y80 = padT + plotH * 0.2;
   const thr = state.prefs.lowHitThreshold;
   const yThr = padT + plotH * (1 - thr / 100);
-  const maxLabels = narrow ? 5 : 8;
-  const labelStep = shown.length > maxLabels ? Math.ceil(shown.length / maxLabels) : 1;
+  const stepPitch = barW + gap;
+  const labelStep = Math.max(1, Math.ceil(38 / Math.max(1, stepPitch)));
 
   const bars = shown
     .map((st, idx) => {
       const r = Number(st.hitRate || 0);
       const bh = Math.max(3, (r / 100) * plotH);
-      const x = startX + idx * (barW + gap);
+      const x = startX + idx * stepPitch;
       const y = padT + (plotH - bh);
       const fill = st.isColdStart
         ? 'var(--color-text-tertiary, #71717a)'
         : rateColorCss(r);
       const isPinned = state.pinnedStepIdx === idx;
-      const showLabel = idx === 0 || idx === shown.length - 1 || idx % labelStep === 0;
+      const isLast = idx === shown.length - 1;
+      const showLabel =
+        idx === 0 ||
+        isLast ||
+        (idx % labelStep === 0 && (shown.length - 1 - idx) * stepPitch >= 28);
+      const hitW = Math.max(barW, stepPitch);
       return `
         <g class="step-bar-group" data-step-idx="${idx}" style="cursor:pointer;">
-          <rect x="${x}" y="${padT}" width="${barW}" height="${plotH}" rx="3" fill="${isPinned ? 'var(--color-border-primary, rgba(255,255,255,0.12))' : 'transparent'}"></rect>
-          <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="3" fill="${fill}" opacity="${isPinned ? '1' : '0.9'}"></rect>
-          ${st.coldAlert ? `<circle cx="${x + barW / 2}" cy="${Math.max(padT + 4, y - 4)}" r="2.8" fill="var(--color-text-danger, #f87171)"></circle>` : ''}
-          ${showLabel ? `<text x="${x + barW / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--color-text-tertiary, #8b909a)">#${st.stepIndex}</text>` : ''}
+          <rect x="${x.toFixed(1)}" y="${padT}" width="${hitW.toFixed(1)}" height="${plotH}" rx="2" fill="${isPinned ? 'var(--color-border-primary, rgba(255,255,255,0.14))' : 'transparent'}"></rect>
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${barW >= 5 ? 2.5 : 1}" fill="${fill}" opacity="${isPinned ? '1' : '0.9'}"></rect>
+          ${st.coldAlert ? `<circle cx="${(x + barW / 2).toFixed(1)}" cy="${Math.max(padT + 4, y - 4).toFixed(1)}" r="${barW >= 5 ? 2.8 : 2}" fill="var(--color-text-danger, #f87171)"></circle>` : ''}
+          ${showLabel ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--color-text-tertiary, #8b909a)">#${st.stepIndex}</text>` : ''}
         </g>
       `;
     })
     .join('');
 
-  return `
-    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+  const svgAttrs = isScrollable
+    ? `width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;"`
+    : `viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;"`;
+
+  const svg = `
+    <svg ${svgAttrs}>
       <line x1="${padL}" y1="${y80}" x2="${W - padR}" y2="${y80}" stroke="var(--color-border-primary, rgba(255,255,255,0.12))" stroke-dasharray="3 3" />
       <text x="0" y="${y80 + 4}" font-size="11" fill="var(--color-text-tertiary, #8b909a)">80%</text>
       <line x1="${padL}" y1="${yThr}" x2="${W - padR}" y2="${yThr}" stroke="var(--color-text-warning, #fbbf24)" stroke-opacity="0.45" stroke-dasharray="2 3" />
@@ -269,6 +321,10 @@ function buildStepChartSvg(steps) {
       ${bars}
     </svg>
   `;
+
+  return isScrollable
+    ? `<div id="step-chart-scroll" class="chart-scroll-wrap">${svg}</div>`
+    : svg;
 }
 
 function getShownSeries(series) {
@@ -327,29 +383,224 @@ function buildSeriesChartSvg(series) {
   `;
 }
 
-// ---------- Tab Renderers ----------
+// ---------- Persistent Shell (Mounted Once — Top Controls Never Destroyed) ----------
 
-function renderLiveTab() {
+function mountShell() {
+  const root = document.getElementById('root');
+  if (!root) return;
+
+  root.innerHTML = `
+    <div class="topbar">
+      <div class="brand">
+        <span id="shell-live-dot" class="live-dot pulsing"></span>
+        <span class="brand-title">
+          <span class="label-full">Token &amp; 缓存监控</span>
+          <span class="label-short">Token 监控</span>
+        </span>
+        <span id="shell-updated" class="brand-meta mono"></span>
+      </div>
+      <div class="controls">
+        <select id="top-interval" class="select-ctrl" title="自动刷新间隔">
+          <option value="0">刷新: 手动</option>
+          <option value="2">刷新: 2s</option>
+          <option value="3" selected>刷新: 3s</option>
+          <option value="5">刷新: 5s</option>
+          <option value="10">刷新: 10s</option>
+          <option value="30">刷新: 30s</option>
+        </select>
+        <button id="btn-refresh" class="btn">刷新</button>
+      </div>
+    </div>
+
+    <div id="shell-error" class="alert-box hidden"></div>
+
+    <div class="tabs">
+      <button class="tab-btn" data-tab="live"><span class="label-full">实时监控</span><span class="label-short">实时</span></button>
+      <button class="tab-btn" data-tab="overview"><span class="label-full">全局总览</span><span class="label-short">总览</span></button>
+      <button class="tab-btn" data-tab="sessions"><span class="label-full">会话列表</span><span class="label-short">会话</span></button>
+      <button class="tab-btn" data-tab="settings"><span class="label-full">设置</span><span class="label-short">设置</span></button>
+    </div>
+
+    <div id="tab-body">
+      <div class="card"><div class="empty-state">正在读取本地日志…</div></div>
+    </div>
+  `;
+
+  // Bind persistent shell events ONCE
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (state.activeTab === btn.dataset.tab) return;
+      state.activeTab = btn.dataset.tab;
+      updateShellChrome();
+      updateTabView({ forceFullTab: true });
+    });
+  });
+
+  const topInterval = document.getElementById('top-interval');
+  topInterval.addEventListener('change', (e) => {
+    state.selectOpenUntil = 0;
+    updatePreferences({ refreshIntervalSec: Number(e.target.value) });
+    e.target.blur();
+  });
+
+  document.getElementById('btn-refresh').addEventListener('click', () => {
+    refreshData({ fromAutoPoll: false });
+  });
+
+  updateShellChrome();
+}
+
+function updateShellChrome() {
+  const isLive = state.prefs.refreshIntervalSec > 0;
+  const dot = document.getElementById('shell-live-dot');
+  if (dot) {
+    dot.classList.toggle('pulsing', isLive);
+    dot.classList.toggle('paused', !isLive);
+  }
+  const upd = document.getElementById('shell-updated');
+  if (upd) {
+    upd.textContent = state.lastFetchedLocal || '';
+  }
+  const topSel = document.getElementById('top-interval');
+  if (topSel && document.activeElement !== topSel) {
+    topSel.value = String(state.prefs.refreshIntervalSec);
+  }
+  const errEl = document.getElementById('shell-error');
+  if (errEl) {
+    if (state.lastError) {
+      errEl.classList.remove('hidden');
+      errEl.innerHTML = `<span class="color-bad">!</span><span>${esc(state.lastError)}</span>`;
+    } else {
+      errEl.classList.add('hidden');
+    }
+  }
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+  });
+}
+
+// ---------- Tab View Updaters (Preserve <select>/<input> Elements!) ----------
+
+function updateTabView({ isAutoRefresh = false, forceFullTab = false } = {}) {
+  const body = document.getElementById('tab-body');
+  if (!body) return;
+
+  if (!state.data && state.activeTab !== 'settings') {
+    body.innerHTML = '<div class="card"><div class="empty-state">正在读取本地日志…</div></div>';
+    state.renderedTab = null;
+    return;
+  }
+
+  const tabChanged = state.renderedTab !== state.activeTab || forceFullTab;
+
+  if (state.activeTab === 'live') {
+    updateLiveTab(body, tabChanged);
+  } else if (state.activeTab === 'overview') {
+    updateOverviewTab(body);
+  } else if (state.activeTab === 'sessions') {
+    updateSessionsTab(body, tabChanged);
+  } else if (state.activeTab === 'settings') {
+    // Settings never depends on polling snapshots — only build when entering/updating settings
+    if (tabChanged || !isAutoRefresh) {
+      renderSettingsTab(body);
+    }
+  }
+
+  state.renderedTab = state.activeTab;
+}
+
+// --- Live Tab (keeps #live-session-select & #live-step-window intact on auto-refresh!) ---
+
+function syncSelectOptions(selectEl, optionsData, selectedVal) {
+  if (!selectEl || document.activeElement === selectEl) return;
+  const sig = optionsData.map((o) => `${o.value}:${o.label}`).join('|');
+  if (selectEl.dataset.sig !== sig) {
+    selectEl.innerHTML = optionsData
+      .map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`)
+      .join('');
+    selectEl.dataset.sig = sig;
+  }
+  if (selectEl.value !== String(selectedVal)) {
+    selectEl.value = String(selectedVal);
+  }
+}
+
+function updateLiveTab(container, mountStructure) {
   const snap = state.data;
   const sel = snap?.selectedSession;
   const options = snap?.sessionOptions || [];
   const narrow = isNarrow();
+  const stepWin = Number(state.prefs.stepWindow ?? 24);
 
-  const optionHtml = [
-    `<option value="" ${state.selectedSessionId === '' ? 'selected' : ''}>⚡ 自动跟随最新活跃会话</option>`,
-    ...options.map((o) => {
-      const label = `[${o.shortId}] ${o.title} (${o.hitRate}%)`;
-      return `<option value="${esc(o.id)}" ${state.selectedSessionId === o.id ? 'selected' : ''}>${esc(label)}</option>`;
-    }),
-  ].join('');
-
-  if (!sel) {
-    return `
-      <div class="card">
-        <div class="empty-state">未在本地检测到 Antigravity 会话日志（transcript.jsonl）</div>
+  if (mountStructure || !document.getElementById('live-session-select')) {
+    container.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:9px;">
+        <select id="live-session-select" class="select-ctrl" style="width:100%;"></select>
+        <div id="live-hero-wrap"></div>
+        <div class="card" id="live-chart-card">
+          <div class="card-header">
+            <span class="card-title">每步缓存命中率 <span id="live-chart-count" class="subtle mono" style="font-weight:400;"></span></span>
+            <select id="live-step-window" class="select-ctrl select-compact" title="图表显示步数范围">
+              <option value="12">近 12 步</option>
+              <option value="24">近 24 步</option>
+              <option value="48">近 48 步</option>
+              <option value="96">近 96 步</option>
+              <option value="0">全部</option>
+            </select>
+          </div>
+          <div id="live-chart-hover" class="chart-readout mono"></div>
+          <div id="live-chart-svg"></div>
+        </div>
+        <div id="live-steps-wrap"></div>
       </div>
     `;
+
+    const liveSel = document.getElementById('live-session-select');
+    liveSel.addEventListener('change', (e) => {
+      state.selectOpenUntil = 0;
+      state.selectedSessionId = e.target.value;
+      state.pinnedStepIdx = null;
+      e.target.blur();
+      refreshData({ fromAutoPoll: false });
+    });
+
+    const stepSel = document.getElementById('live-step-window');
+    stepSel.addEventListener('change', (e) => {
+      state.selectOpenUntil = 0;
+      state.pinnedStepIdx = null;
+      const v = Number(e.target.value);
+      e.target.blur();
+      updatePreferences({ stepWindow: v });
+    });
   }
+
+  // Sync persistent dropdowns safely without destroying them
+  const sessionOpts = [
+    { value: '', label: '⚡ 自动跟随最新活跃会话' },
+    ...options.map((o) => ({
+      value: o.id,
+      label: `[${o.shortId}] ${o.title} (${o.hitRate}%)`,
+    })),
+  ];
+  syncSelectOptions(document.getElementById('live-session-select'), sessionOpts, state.selectedSessionId);
+
+  const stepSelEl = document.getElementById('live-step-window');
+  if (stepSelEl && document.activeElement !== stepSelEl) {
+    stepSelEl.value = String(stepWin);
+  }
+
+  const heroWrap = document.getElementById('live-hero-wrap');
+  const chartCard = document.getElementById('live-chart-card');
+  const stepsWrap = document.getElementById('live-steps-wrap');
+
+  if (!sel) {
+    heroWrap.innerHTML = '<div class="card"><div class="empty-state">未在本地检测到 Antigravity 会话日志（transcript.jsonl）</div></div>';
+    chartCard.classList.add('hidden');
+    stepsWrap.innerHTML = '';
+    return;
+  }
+
+  chartCard.classList.remove('hidden');
 
   const badgeText =
     sel.hitRate >= 80 ? '缓存高效' : sel.hitRate >= state.prefs.lowHitThreshold ? '命中一般' : '低命中警告';
@@ -365,7 +616,7 @@ function renderLiveTab() {
   const alertBanner =
     sel.coldAlertCount > 0
       ? `
-        <div class="alert-box">
+        <div class="alert-box" style="margin-top:9px;">
           <span class="color-warn" style="font-weight:700;flex-shrink:0;">⚠</span>
           <div style="min-width:0;">
             <div><strong>${sel.coldAlertCount} 次掉缓存告警</strong> <span class="muted">(&lt;${state.prefs.lowHitThreshold}%)</span></div>
@@ -377,9 +628,112 @@ function renderLiveTab() {
       `
       : '';
 
+  heroWrap.innerHTML = `
+    <div class="card">
+      <div class="hero-row">
+        <div style="min-width:0;">
+          <div class="muted" style="font-size:11px;">当前会话缓存命中率</div>
+          <div style="display:flex;align-items:baseline;gap:7px;margin-top:3px;flex-wrap:wrap;">
+            <span class="hero-value tabular ${badgeCls}">${sel.hitRate.toFixed(1)}%</span>
+            <span class="muted tabular" style="font-size:11px;">最近 ${sel.lastStepHitRate.toFixed(1)}%</span>
+          </div>
+        </div>
+        <span class="badge ${badgeCls}">${badgeText}</span>
+      </div>
+
+      <div class="hero-tags">
+        <span class="tag" title="${esc(sel.project)}">${esc(sel.project)}</span>
+        <span class="tag" title="${esc(sel.primaryModel)}">${esc(sel.primaryModel)}</span>
+      </div>
+
+      <div style="margin-top:10px;">
+        <div class="progress-track">
+          <div class="progress-seg-cache" style="width:${sel.hitRate}%"></div>
+          <div class="progress-seg-fresh" style="width:${freshPct}%"></div>
+        </div>
+        <div class="legend-row">
+          <span class="legend-item" title="缓存读取 ${sel.cacheRead.toLocaleString()}">
+            <span class="dot-swatch" style="background:var(--color-text-success,#34d399);"></span>
+            缓存 <strong class="mono">${narrow ? fmtTokens(sel.cacheRead) : sel.cacheRead.toLocaleString()}</strong>
+          </span>
+          <span class="legend-item" title="新增输入 ${sel.freshInput.toLocaleString()}">
+            <span class="dot-swatch" style="background:var(--color-text-info,#60a5fa);"></span>
+            新增 <strong class="mono">${narrow ? fmtTokens(sel.freshInput) : sel.freshInput.toLocaleString()}</strong>
+          </span>
+        </div>
+      </div>
+
+      <div class="cost-grid">
+        <div class="cost-cell" title="按公开 API 参考单价估算">
+          <div class="cost-label">折算参考费</div>
+          <div class="cost-val mono">${fmtCost(sel.estimatedCostUsd)}</div>
+        </div>
+        <div class="cost-cell" title="相比无缓存时节省的参考费用">
+          <div class="cost-label">缓存已省</div>
+          <div class="cost-val mono color-good">${fmtCost(sel.savedCostUsd)}</div>
+        </div>
+      </div>
+    </div>
+
+    ${alertBanner}
+
+    <div class="grid-4" style="margin-top:9px;">
+      <div class="kpi-card">
+        <div class="kpi-label">总输入 (含缓存)</div>
+        <div class="kpi-num mono">${fmtTokens(sel.totalInput)}</div>
+        <div class="kpi-sub mono">新增 ${fmtTokens(sel.freshInput)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">缓存读取</div>
+        <div class="kpi-num mono color-good">${fmtTokens(sel.cacheRead)}</div>
+        <div class="kpi-sub mono">占比 ${sel.hitRate.toFixed(1)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">总输出</div>
+        <div class="kpi-num mono">${fmtTokens(sel.output)}</div>
+        <div class="kpi-sub mono">均步 ${fmtTokens(Math.round(sel.output / Math.max(1, sel.stepCount)))}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">调用步数</div>
+        <div class="kpi-num mono">${sel.stepCount} 步</div>
+        <div class="kpi-sub ${sel.coldAlertCount > 0 ? 'color-warn' : ''}">告警 ${sel.coldAlertCount} 次</div>
+      </div>
+    </div>
+  `;
+
+  // Update Chart area (without touching #live-step-window <select>!)
+  const countEl = document.getElementById('live-chart-count');
+  if (countEl) countEl.textContent = `(${shownChartSteps.length}/${allSteps.length})`;
+  const hoverEl = document.getElementById('live-chart-hover');
+  if (hoverEl) hoverEl.textContent = formatStepReadout(pinnedStep);
+  const svgContainer = document.getElementById('live-chart-svg');
+  svgContainer.innerHTML = buildStepChartSvg(allSteps);
+
+  const chartScroll = document.getElementById('step-chart-scroll');
+  if (chartScroll) {
+    chartScroll.scrollLeft = chartScroll.scrollWidth;
+  }
+
+  svgContainer.querySelectorAll('.step-bar-group').forEach((g) => {
+    const idx = Number(g.dataset.stepIdx);
+    g.addEventListener('mouseenter', () => {
+      if (hoverEl && shownChartSteps[idx]) hoverEl.textContent = formatStepReadout(shownChartSteps[idx]);
+    });
+    g.addEventListener('mouseleave', () => {
+      const p = state.pinnedStepIdx !== null ? shownChartSteps[state.pinnedStepIdx] : null;
+      if (hoverEl) hoverEl.textContent = formatStepReadout(p);
+    });
+    g.addEventListener('click', () => {
+      state.pinnedStepIdx = state.pinnedStepIdx === idx ? null : idx;
+      updateLiveTab(container, false);
+    });
+  });
+
+  // Update step list
+  const listLimit = stepWin === 0 ? 100 : Math.min(100, stepWin);
   const stepsHtml = [...allSteps]
     .reverse()
-    .slice(0, 25)
+    .slice(0, listLimit)
     .map((st) => {
       const gapText = fmtGap(st.gapSeconds);
       const rCls = st.isColdStart ? 'muted' : rateClass(st.hitRate);
@@ -405,114 +759,22 @@ function renderLiveTab() {
     })
     .join('');
 
-  return `
-    <div style="display:flex;flex-direction:column;gap:9px;">
-      <!-- Session Picker -->
-      <select id="live-session-select" class="select-ctrl" style="width:100%;">
-        ${optionHtml}
-      </select>
-
-      <!-- Hero Cache Card -->
-      <div class="card">
-        <div class="hero-row">
-          <div style="min-width:0;">
-            <div class="muted" style="font-size:11px;">当前会话缓存命中率</div>
-            <div style="display:flex;align-items:baseline;gap:7px;margin-top:3px;flex-wrap:wrap;">
-              <span class="hero-value tabular ${badgeCls}">${sel.hitRate.toFixed(1)}%</span>
-              <span class="muted tabular" style="font-size:11px;">最近 ${sel.lastStepHitRate.toFixed(1)}%</span>
-            </div>
-          </div>
-          <span class="badge ${badgeCls}">${badgeText}</span>
-        </div>
-
-        <div class="hero-tags">
-          <span class="tag" title="${esc(sel.project)}">${esc(sel.project)}</span>
-          <span class="tag" title="${esc(sel.primaryModel)}">${esc(sel.primaryModel)}</span>
-        </div>
-
-        <div style="margin-top:10px;">
-          <div class="progress-track">
-            <div class="progress-seg-cache" style="width:${sel.hitRate}%"></div>
-            <div class="progress-seg-fresh" style="width:${freshPct}%"></div>
-          </div>
-          <div class="legend-row">
-            <span class="legend-item" title="缓存读取 ${sel.cacheRead.toLocaleString()}">
-              <span class="dot-swatch" style="background:var(--color-text-success,#34d399);"></span>
-              缓存 <strong class="mono">${narrow ? fmtTokens(sel.cacheRead) : sel.cacheRead.toLocaleString()}</strong>
-            </span>
-            <span class="legend-item" title="新增输入 ${sel.freshInput.toLocaleString()}">
-              <span class="dot-swatch" style="background:var(--color-text-info,#60a5fa);"></span>
-              新增 <strong class="mono">${narrow ? fmtTokens(sel.freshInput) : sel.freshInput.toLocaleString()}</strong>
-            </span>
-          </div>
-        </div>
-
-        <!-- 2-Column Cost Strip -->
-        <div class="cost-grid">
-          <div class="cost-cell" title="按公开 API 参考单价估算">
-            <div class="cost-label">折算参考费</div>
-            <div class="cost-val mono">${fmtCost(sel.estimatedCostUsd)}</div>
-          </div>
-          <div class="cost-cell" title="相比无缓存时节省的参考费用">
-            <div class="cost-label">缓存已省</div>
-            <div class="cost-val mono color-good">${fmtCost(sel.savedCostUsd)}</div>
-          </div>
-        </div>
+  stepsWrap.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">步骤明细（倒序 · 示 ${Math.min(listLimit, allSteps.length)}/${allSteps.length}）</span>
+        <span class="subtle mono" style="font-size:11px;">${esc(sel.shortId)}</span>
       </div>
-
-      ${alertBanner}
-
-      <!-- 4 Compact KPI Tiles -->
-      <div class="grid-4">
-        <div class="kpi-card">
-          <div class="kpi-label">总输入 (含缓存)</div>
-          <div class="kpi-num mono">${fmtTokens(sel.totalInput)}</div>
-          <div class="kpi-sub mono">新增 ${fmtTokens(sel.freshInput)}</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">缓存读取</div>
-          <div class="kpi-num mono color-good">${fmtTokens(sel.cacheRead)}</div>
-          <div class="kpi-sub mono">占比 ${sel.hitRate.toFixed(1)}%</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">总输出</div>
-          <div class="kpi-num mono">${fmtTokens(sel.output)}</div>
-          <div class="kpi-sub mono">均步 ${fmtTokens(Math.round(sel.output / Math.max(1, sel.stepCount)))}</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">调用步数</div>
-          <div class="kpi-num mono">${sel.stepCount} 步</div>
-          <div class="kpi-sub ${sel.coldAlertCount > 0 ? 'color-warn' : ''}">告警 ${sel.coldAlertCount} 次</div>
-        </div>
-      </div>
-
-      <!-- Per-Step Chart -->
-      <div class="card">
-        <div class="card-header">
-          <span class="card-title">每步缓存命中率</span>
-          <span class="subtle mono" style="font-size:11px;">近 ${shownChartSteps.length} 步</span>
-        </div>
-        <div id="live-chart-hover" class="chart-readout mono">${esc(formatStepReadout(pinnedStep))}</div>
-        ${buildStepChartSvg(allSteps)}
-      </div>
-
-      <!-- Step List -->
-      <div class="card">
-        <div class="card-header">
-          <span class="card-title">步骤明细（倒序）</span>
-          <span class="subtle mono" style="font-size:11px;">${esc(sel.shortId)}</span>
-        </div>
-        <div class="step-list">
-          ${stepsHtml}
-        </div>
-      </div>
+      <div class="step-list">${stepsHtml}</div>
     </div>
   `;
 }
 
-function renderOverviewTab() {
+// --- Overview Tab ---
+
+function updateOverviewTab(container) {
   const snap = state.data;
-  if (!snap) return '';
+  if (!snap) return;
   const s = snap.summary;
   const models = snap.models || [];
   const projects = snap.projects || [];
@@ -563,22 +825,17 @@ function renderOverviewTab() {
         .join('')
     : '<div class="empty-state">暂无项目分组数据</div>';
 
-  return `
+  container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:9px;">
-      <!-- Range Selector -->
       <div class="range-bar">
         <div class="pill-group">
           ${ranges
-            .map(
-              (r) =>
-                `<button class="pill ${state.range === r.key ? 'active' : ''}" data-range="${r.key}">${r.label}</button>`
-            )
+            .map((r) => `<button class="pill ${state.range === r.key ? 'active' : ''}" data-range="${r.key}">${r.label}</button>`)
             .join('')}
         </div>
         <span class="subtle" style="font-size:11px;">费用按 API 参考价估算</span>
       </div>
 
-      <!-- 4 Global KPI Cards -->
       <div class="grid-4">
         <div class="kpi-card">
           <div class="kpi-label">平均缓存命中率</div>
@@ -602,7 +859,6 @@ function renderOverviewTab() {
         </div>
       </div>
 
-      <!-- Stacked Time Series -->
       <div class="card">
         <div class="card-header">
           <span class="card-title">${state.range === 'today' ? '今日分时 Token 消耗' : 'Token 消耗趋势'}</span>
@@ -617,7 +873,6 @@ function renderOverviewTab() {
         </div>
       </div>
 
-      <!-- Model & Project Breakdown -->
       <div class="grid-split">
         <div class="card">
           <div class="card-header">
@@ -626,7 +881,6 @@ function renderOverviewTab() {
           </div>
           <div class="breakdown-list">${modelRows}</div>
         </div>
-
         <div class="card">
           <div class="card-header">
             <span class="card-title">按项目 / 工作区</span>
@@ -637,11 +891,83 @@ function renderOverviewTab() {
       </div>
     </div>
   `;
+
+  container.querySelectorAll('.pill[data-range]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.range = btn.dataset.range;
+      state.pinnedSeriesIdx = null;
+      refreshData({ fromAutoPoll: false });
+    });
+  });
+
+  const hoverEl = document.getElementById('overview-chart-hover');
+  container.querySelectorAll('.series-bar-group').forEach((g) => {
+    const idx = Number(g.dataset.seriesIdx);
+    g.addEventListener('mouseenter', () => {
+      if (hoverEl && shownSeries[idx]) hoverEl.textContent = formatSeriesReadout(shownSeries[idx]);
+    });
+    g.addEventListener('mouseleave', () => {
+      const p = state.pinnedSeriesIdx !== null ? shownSeries[state.pinnedSeriesIdx] : null;
+      if (hoverEl) hoverEl.textContent = formatSeriesReadout(p);
+    });
+    g.addEventListener('click', () => {
+      state.pinnedSeriesIdx = state.pinnedSeriesIdx === idx ? null : idx;
+      updateOverviewTab(container);
+    });
+  });
 }
 
-function renderSessionsTab() {
+// --- Sessions Tab (keeps #sess-search & #sess-sort persistent!) ---
+
+function updateSessionsTab(container, mountStructure) {
+  if (mountStructure || !document.getElementById('sess-search')) {
+    container.innerHTML = `
+      <div class="card" style="display:flex;flex-direction:column;gap:9px;">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+          <input id="sess-search" type="search" class="input-ctrl" style="flex:1 1 140px;" placeholder="搜索标题 / ID / 项目..." value="${esc(state.searchQuery)}" />
+          <select id="sess-sort" class="select-ctrl" style="${isNarrow() ? 'width:100%;' : ''}">
+            <option value="recent">按最近活跃</option>
+            <option value="tokens">按总输入最多</option>
+            <option value="lowHit">按命中率最低</option>
+            <option value="cost">按折算费用最高</option>
+            <option value="alerts">按掉缓存告警最多</option>
+          </select>
+        </div>
+        <div id="sess-meta-line" class="subtle" style="font-size:11px;"></div>
+        <div id="sess-list-wrap"></div>
+      </div>
+    `;
+
+    document.getElementById('sess-search').addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      patchSessionsList();
+    });
+
+    const sortSel = document.getElementById('sess-sort');
+    sortSel.value = state.sortBy;
+    sortSel.addEventListener('change', (e) => {
+      state.selectOpenUntil = 0;
+      state.sortBy = e.target.value;
+      e.target.blur();
+      patchSessionsList();
+    });
+  } else {
+    const sortSel = document.getElementById('sess-sort');
+    if (sortSel && document.activeElement !== sortSel) {
+      sortSel.style.width = isNarrow() ? '100%' : '';
+      sortSel.value = state.sortBy;
+    }
+  }
+
+  patchSessionsList();
+}
+
+function patchSessionsList() {
   const snap = state.data;
-  if (!snap) return '';
+  const wrap = document.getElementById('sess-list-wrap');
+  const metaLine = document.getElementById('sess-meta-line');
+  if (!snap || !wrap) return;
+
   let rows = [...(snap.sessions || [])];
   const q = state.searchQuery.trim().toLowerCase();
   if (q) {
@@ -659,12 +985,17 @@ function renderSessionsTab() {
   else if (state.sortBy === 'cost') rows.sort((a, b) => b.estimatedCostUsd - a.estimatedCostUsd);
   else if (state.sortBy === 'alerts') rows.sort((a, b) => b.coldAlertCount - a.coldAlertCount);
 
-  let listContent = '';
+  if (metaLine) {
+    metaLine.textContent = `点击任意会话跳转到「实时监控」（范围: ${state.range}，共 ${rows.length} 条）`;
+  }
+
   if (rows.length === 0) {
-    listContent = '<div class="empty-state">没有匹配的会话记录</div>';
-  } else if (isCardTableMode()) {
-    // Narrow aux_pane: clean clickable vertical cards instead of a cramped 10-col table
-    listContent = `
+    wrap.innerHTML = '<div class="empty-state">没有匹配的会话记录</div>';
+    return;
+  }
+
+  if (isCardTableMode()) {
+    wrap.innerHTML = `
       <div class="session-card-list">
         ${rows
           .map(
@@ -692,31 +1023,7 @@ function renderSessionsTab() {
       </div>
     `;
   } else {
-    const bodyHtml = rows
-      .map(
-        (r) => `
-        <tr class="clickable session-row" data-session-id="${esc(r.id)}">
-          <td class="mono subtle">${fmtDateTime(r.updatedAt)}</td>
-          <td class="title-cell" title="${esc(r.title)}">
-            <strong>${esc(r.title)}</strong>
-            <span class="subtle mono" style="margin-left:4px;">${esc(r.shortId)}</span>
-          </td>
-          <td><span class="tag">${esc(r.project)}</span></td>
-          <td class="subtle">${esc(r.primaryModel)}</td>
-          <td class="num-col">${r.stepCount}</td>
-          <td class="num-col">${fmtTokens(r.freshInput)}</td>
-          <td class="num-col color-good">${fmtTokens(r.cacheRead)}</td>
-          <td class="num-col">${fmtTokens(r.output)}</td>
-          <td class="num-col">${fmtCost(r.estimatedCostUsd)}</td>
-          <td class="num-col ${rateClass(r.hitRate)}" style="font-weight:700;">
-            ${r.hitRate.toFixed(1)}%${r.coldAlertCount > 0 ? ` <span class="color-bad">⚠${r.coldAlertCount}</span>` : ''}
-          </td>
-        </tr>
-      `
-      )
-      .join('');
-
-    listContent = `
+    wrap.innerHTML = `
       <div class="table-wrap">
         <table>
           <thead>
@@ -733,33 +1040,52 @@ function renderSessionsTab() {
               <th class="num-col">命中率</th>
             </tr>
           </thead>
-          <tbody>${bodyHtml}</tbody>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr class="clickable session-row" data-session-id="${esc(r.id)}">
+                <td class="mono subtle">${fmtDateTime(r.updatedAt)}</td>
+                <td class="title-cell" title="${esc(r.title)}">
+                  <strong>${esc(r.title)}</strong>
+                  <span class="subtle mono" style="margin-left:4px;">${esc(r.shortId)}</span>
+                </td>
+                <td><span class="tag">${esc(r.project)}</span></td>
+                <td class="subtle">${esc(r.primaryModel)}</td>
+                <td class="num-col">${r.stepCount}</td>
+                <td class="num-col">${fmtTokens(r.freshInput)}</td>
+                <td class="num-col color-good">${fmtTokens(r.cacheRead)}</td>
+                <td class="num-col">${fmtTokens(r.output)}</td>
+                <td class="num-col">${fmtCost(r.estimatedCostUsd)}</td>
+                <td class="num-col ${rateClass(r.hitRate)}" style="font-weight:700;">
+                  ${r.hitRate.toFixed(1)}%${r.coldAlertCount > 0 ? ` <span class="color-bad">⚠${r.coldAlertCount}</span>` : ''}
+                </td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
         </table>
       </div>
     `;
   }
 
-  return `
-    <div class="card" style="display:flex;flex-direction:column;gap:9px;">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-        <input id="sess-search" type="search" class="input-ctrl" style="flex:1 1 140px;" placeholder="搜索标题 / ID / 项目..." value="${esc(state.searchQuery)}" />
-        <select id="sess-sort" class="select-ctrl" style="${isNarrow() ? 'width:100%;' : ''}">
-          <option value="recent" ${state.sortBy === 'recent' ? 'selected' : ''}>按最近活跃</option>
-          <option value="tokens" ${state.sortBy === 'tokens' ? 'selected' : ''}>按总输入最多</option>
-          <option value="lowHit" ${state.sortBy === 'lowHit' ? 'selected' : ''}>按命中率最低</option>
-          <option value="cost" ${state.sortBy === 'cost' ? 'selected' : ''}>按折算费用最高</option>
-          <option value="alerts" ${state.sortBy === 'alerts' ? 'selected' : ''}>按掉缓存告警最多</option>
-        </select>
-      </div>
-      <div class="subtle" style="font-size:11px;">点击任意会话跳转到「实时监控」（范围: ${esc(state.range)}，共 ${rows.length} 条）</div>
-      ${listContent}
-    </div>
-  `;
+  wrap.querySelectorAll('.session-row').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.selectedSessionId = el.dataset.sessionId;
+      state.pinnedStepIdx = null;
+      state.activeTab = 'live';
+      updateShellChrome();
+      refreshData({ fromAutoPoll: false });
+    });
+  });
 }
 
-function renderSettingsTab() {
+// --- Settings Tab (never blown away by background refresh!) ---
+
+function renderSettingsTab(container) {
   const p = state.prefs;
-  return `
+  container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:9px;">
       <div class="card">
         <div class="card-header">
@@ -787,6 +1113,24 @@ function renderSettingsTab() {
 
         <div class="setting-row">
           <div>
+            <div style="font-weight:500;">默认显示步数范围</div>
+            <div class="muted" style="font-size:11px;">实时监控图表与步骤明细的默认步数</div>
+          </div>
+          <select id="pref-step-window" class="select-ctrl">
+            ${[
+              [12, '最近 12 步'],
+              [24, '最近 24 步（默认）'],
+              [48, '最近 48 步'],
+              [96, '最近 96 步'],
+              [0, '全部步骤'],
+            ]
+              .map(([v, label]) => `<option value="${v}" ${p.stepWindow === v ? 'selected' : ''}>${label}</option>`)
+              .join('')}
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div>
             <div style="font-weight:500;">低命中告警阈值</div>
             <div class="muted" style="font-size:11px;">非首步且上轮 ≥ 5K 时低于此值告警</div>
           </div>
@@ -806,6 +1150,22 @@ function renderSettingsTab() {
             <option value="USD" ${p.currency === 'USD' ? 'selected' : ''}>美元 (USD $)</option>
             <option value="CNY" ${p.currency === 'CNY' ? 'selected' : ''}>人民币 (CNY ¥)</option>
           </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">快捷键提示</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <tbody>
+              <tr><td>显隐右侧边栏（推荐常开本页）</td><td class="num-col mono">⌘ ⇧ B</td></tr>
+              <tr><td>最大化 / 恢复右侧边栏</td><td class="num-col mono">⌘ ⇧ M</td></tr>
+              <tr><td>面板内立即刷新</td><td class="num-col mono">R</td></tr>
+              <tr><td>面板内切换标签页</td><td class="num-col mono">1 / 2 / 3 / 4</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -837,206 +1197,91 @@ function renderSettingsTab() {
       </div>
     </div>
   `;
+
+  document.getElementById('pref-interval').addEventListener('change', (e) => {
+    state.selectOpenUntil = 0;
+    updatePreferences({ refreshIntervalSec: Number(e.target.value) });
+    e.target.blur();
+  });
+  document.getElementById('pref-step-window').addEventListener('change', (e) => {
+    state.selectOpenUntil = 0;
+    updatePreferences({ stepWindow: Number(e.target.value) });
+    e.target.blur();
+  });
+  document.getElementById('pref-threshold').addEventListener('change', (e) => {
+    state.selectOpenUntil = 0;
+    updatePreferences({ lowHitThreshold: Number(e.target.value) });
+    e.target.blur();
+  });
+  document.getElementById('pref-currency').addEventListener('change', (e) => {
+    state.selectOpenUntil = 0;
+    updatePreferences({ currency: e.target.value });
+    e.target.blur();
+  });
 }
 
-// ---------- Main Render ----------
+// ---------- Global Interaction Guards & In-Panel Hotkeys ----------
 
-function render() {
-  const root = document.getElementById('root');
-  if (!root) return;
+// Protect native macOS <select> popups from being interrupted by auto-refresh
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    const tag = e.target?.tagName;
+    if (tag === 'SELECT') {
+      // macOS native select menus can stay open while user browses options
+      state.selectOpenUntil = Date.now() + 30_000;
+    } else {
+      state.selectOpenUntil = 0;
+      setTimeout(flushPendingSnapshot, 20);
+    }
+  },
+  true
+);
 
-  const isLive = state.prefs.refreshIntervalSec > 0;
-  const tabContent =
-    state.activeTab === 'live'
-      ? renderLiveTab()
-      : state.activeTab === 'overview'
-        ? renderOverviewTab()
-        : state.activeTab === 'sessions'
-          ? renderSessionsTab()
-          : renderSettingsTab();
+document.addEventListener(
+  'focusout',
+  (e) => {
+    const tag = e.target?.tagName;
+    if (tag === 'SELECT' || tag === 'INPUT') {
+      state.selectOpenUntil = 0;
+      setTimeout(flushPendingSnapshot, 50);
+    }
+  },
+  true
+);
 
-  root.innerHTML = `
-    <div class="topbar">
-      <div class="brand">
-        <span class="live-dot ${isLive ? 'pulsing' : 'paused'}"></span>
-        <span class="brand-title">
-          <span class="label-full">Token &amp; 缓存监控</span>
-          <span class="label-short">Token 监控</span>
-        </span>
-        ${state.lastFetchedLocal ? `<span class="brand-meta mono">${state.lastFetchedLocal}</span>` : ''}
-      </div>
-      <div class="controls">
-        <select id="top-interval" class="select-ctrl" title="自动刷新间隔">
-          ${[
-            [0, '手动'],
-            [2, '2s'],
-            [3, '3s'],
-            [5, '5s'],
-            [10, '10s'],
-            [30, '30s'],
-          ]
-            .map(([v, label]) => `<option value="${v}" ${state.prefs.refreshIntervalSec === v ? 'selected' : ''}>刷新: ${label}</option>`)
-            .join('')}
-        </select>
-        <button id="btn-refresh" class="btn" ${state.isRefreshing ? 'disabled' : ''}>${state.isRefreshing ? '刷新中…' : '刷新'}</button>
-      </div>
-    </div>
-
-    ${state.lastError ? `<div class="alert-box"><span class="color-bad">!</span><span>${esc(state.lastError)}</span></div>` : ''}
-
-    <div class="tabs">
-      <button class="tab-btn ${state.activeTab === 'live' ? 'active' : ''}" data-tab="live">
-        <span class="label-full">实时监控</span><span class="label-short">实时</span>
-      </button>
-      <button class="tab-btn ${state.activeTab === 'overview' ? 'active' : ''}" data-tab="overview">
-        <span class="label-full">全局总览</span><span class="label-short">总览</span>
-      </button>
-      <button class="tab-btn ${state.activeTab === 'sessions' ? 'active' : ''}" data-tab="sessions">
-        <span class="label-full">会话列表</span><span class="label-short">会话</span>
-      </button>
-      <button class="tab-btn ${state.activeTab === 'settings' ? 'active' : ''}" data-tab="settings">
-        <span class="label-full">设置</span><span class="label-short">设置</span>
-      </button>
-    </div>
-
-    <div id="tab-body">${tabContent}</div>
-  `;
-
-  bindEvents();
-}
-
-function bindEvents() {
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.activeTab = btn.dataset.tab;
-      state.userPickedTab = true;
-      render();
-    });
-  });
-
-  const topInterval = document.getElementById('top-interval');
-  if (topInterval) {
-    topInterval.addEventListener('change', (e) => {
-      updatePreferences({ refreshIntervalSec: Number(e.target.value) });
-    });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    state.selectOpenUntil = 0;
+    setTimeout(flushPendingSnapshot, 30);
+    return;
   }
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-  const btnRefresh = document.getElementById('btn-refresh');
-  if (btnRefresh) {
-    btnRefresh.addEventListener('click', () => refreshData());
+  if (e.key === 'r' || e.key === 'R') {
+    refreshData({ fromAutoPoll: false });
+  } else if (e.key === '1') {
+    state.activeTab = 'live';
+    updateShellChrome();
+    updateTabView({ forceFullTab: true });
+  } else if (e.key === '2') {
+    state.activeTab = 'overview';
+    updateShellChrome();
+    updateTabView({ forceFullTab: true });
+  } else if (e.key === '3') {
+    state.activeTab = 'sessions';
+    updateShellChrome();
+    updateTabView({ forceFullTab: true });
+  } else if (e.key === '4') {
+    state.activeTab = 'settings';
+    updateShellChrome();
+    updateTabView({ forceFullTab: true });
   }
+});
 
-  // Live tab events
-  const liveSelect = document.getElementById('live-session-select');
-  if (liveSelect) {
-    liveSelect.addEventListener('change', (e) => {
-      state.selectedSessionId = e.target.value;
-      state.pinnedStepIdx = null;
-      refreshData();
-    });
-  }
-
-  const shownSteps = getShownSteps(state.data?.selectedSession?.steps);
-  document.querySelectorAll('.step-bar-group').forEach((g) => {
-    const idx = Number(g.dataset.stepIdx);
-    g.addEventListener('mouseenter', () => {
-      const el = document.getElementById('live-chart-hover');
-      if (el && shownSteps[idx]) el.textContent = formatStepReadout(shownSteps[idx]);
-    });
-    g.addEventListener('mouseleave', () => {
-      const el = document.getElementById('live-chart-hover');
-      const pinned = state.pinnedStepIdx !== null ? shownSteps[state.pinnedStepIdx] : null;
-      if (el) el.textContent = formatStepReadout(pinned);
-    });
-    g.addEventListener('click', () => {
-      state.pinnedStepIdx = state.pinnedStepIdx === idx ? null : idx;
-      render();
-    });
-  });
-
-  // Overview tab events
-  document.querySelectorAll('.pill[data-range]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.range = btn.dataset.range;
-      state.pinnedSeriesIdx = null;
-      refreshData();
-    });
-  });
-
-  const shownSeries = getShownSeries(state.data?.series);
-  document.querySelectorAll('.series-bar-group').forEach((g) => {
-    const idx = Number(g.dataset.seriesIdx);
-    g.addEventListener('mouseenter', () => {
-      const el = document.getElementById('overview-chart-hover');
-      if (el && shownSeries[idx]) el.textContent = formatSeriesReadout(shownSeries[idx]);
-    });
-    g.addEventListener('mouseleave', () => {
-      const el = document.getElementById('overview-chart-hover');
-      const pinned = state.pinnedSeriesIdx !== null ? shownSeries[state.pinnedSeriesIdx] : null;
-      if (el) el.textContent = formatSeriesReadout(pinned);
-    });
-    g.addEventListener('click', () => {
-      state.pinnedSeriesIdx = state.pinnedSeriesIdx === idx ? null : idx;
-      render();
-    });
-  });
-
-  // Sessions tab events
-  const searchEl = document.getElementById('sess-search');
-  if (searchEl) {
-    searchEl.addEventListener('input', (e) => {
-      state.searchQuery = e.target.value;
-      render();
-      const ref = document.getElementById('sess-search');
-      if (ref) {
-        ref.focus();
-        ref.setSelectionRange(ref.value.length, ref.value.length);
-      }
-    });
-  }
-
-  const sortEl = document.getElementById('sess-sort');
-  if (sortEl) {
-    sortEl.addEventListener('change', (e) => {
-      state.sortBy = e.target.value;
-      render();
-    });
-  }
-
-  document.querySelectorAll('.session-row').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.selectedSessionId = el.dataset.sessionId;
-      state.pinnedStepIdx = null;
-      state.activeTab = 'live';
-      state.userPickedTab = true;
-      refreshData();
-    });
-  });
-
-  // Settings tab events
-  const prefInterval = document.getElementById('pref-interval');
-  if (prefInterval) {
-    prefInterval.addEventListener('change', (e) => {
-      updatePreferences({ refreshIntervalSec: Number(e.target.value) });
-    });
-  }
-
-  const prefThreshold = document.getElementById('pref-threshold');
-  if (prefThreshold) {
-    prefThreshold.addEventListener('change', (e) => {
-      updatePreferences({ lowHitThreshold: Number(e.target.value) });
-    });
-  }
-
-  const prefCurrency = document.getElementById('pref-currency');
-  if (prefCurrency) {
-    prefCurrency.addEventListener('change', (e) => {
-      updatePreferences({ currency: e.target.value });
-    });
-  }
-}
-
-// Re-render smoothly when user resizes the side pane divider across breakpoints
+// Re-render smoothly across breakpoints when resizing side pane
 let resizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -1045,10 +1290,10 @@ window.addEventListener('resize', () => {
     const prevNarrow = state.viewportWidth < 420;
     const prevCard = state.viewportWidth < 540;
     state.viewportWidth = w;
-    if (state.data && (prevNarrow !== (w < 420) || prevCard !== (w < 540))) {
+    if (state.data && !isControlBusy() && (prevNarrow !== (w < 420) || prevCard !== (w < 540))) {
       state.pinnedStepIdx = null;
       state.pinnedSeriesIdx = null;
-      render();
+      updateTabView({ forceFullTab: true });
     }
   }, 120);
 });
@@ -1061,16 +1306,16 @@ function applyThemeContext(ctx) {
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 }
 
+// Paint persistent UI shell immediately at t=0 for instant perceived load
+mountShell();
+
 app.ontoolinput = () => {
-  if (!state.data) {
-    const root = document.getElementById('root');
-    if (root) root.innerHTML = '<div class="empty-state">正在统计本地 Token 与缓存数据...</div>';
-  }
+  state.sawToolInput = true;
 };
 
 app.ontoolresult = (result) => {
   if (result?.structuredContent) {
-    applySnapshot(result.structuredContent);
+    applySnapshot(result.structuredContent, { fromAutoPoll: false });
   }
 };
 
@@ -1084,18 +1329,17 @@ async function init() {
   state.viewportWidth = window.innerWidth || 360;
   applyThemeContext(app.getHostContext());
 
+  // Short fallback only if host didn't trigger open_token_monitor automatically
   setTimeout(() => {
-    if (!state.data) {
-      refreshData();
+    if (!state.data && !state.sawToolInput) {
+      refreshData({ fromAutoPoll: false });
     }
-  }, 350);
+  }, 80);
 
   scheduleAutoRefresh();
 }
 
 init().catch((err) => {
-  const root = document.getElementById('root');
-  if (root) {
-    root.innerHTML = `<div class="empty-state color-bad">MCP App 连接失败: ${esc(err?.message || err)}</div>`;
-  }
+  state.lastError = `MCP App 连接失败: ${err?.message || err}`;
+  updateShellChrome();
 });

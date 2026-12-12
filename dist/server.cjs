@@ -21623,12 +21623,28 @@ function inferProjectFromLine(d) {
     const m = d.content.match(/Workspace(?:\s+Root)?:\s*([^\n<]+)/i);
     if (m) candidates.push(m[1].trim());
   }
+  const containerNames = /* @__PURE__ */ new Set([
+    "Projects",
+    "projects",
+    "code",
+    "Code",
+    "dev",
+    "Dev",
+    "workspace",
+    "Workspace",
+    "repos",
+    "Repos",
+    "work",
+    "Work",
+    "src",
+    "Documents",
+    "Desktop"
+  ]);
   for (const raw of candidates) {
     const clean = raw.replace(/^["']|["']$/g, "");
     if (!clean.startsWith("/") || clean.includes("/.gemini/") || clean.startsWith("/tmp/")) continue;
     const parts = clean.split("/").filter(Boolean);
     if (parts.length >= 3 && (parts[0] === "Users" || parts[0] === "home")) {
-      const containerNames = /* @__PURE__ */ new Set(["Projects", "projects", "code", "Code", "dev", "Dev", "workspace", "Workspace", "repos", "Repos", "work", "Work", "src", "Documents", "Desktop"]);
       if (parts.length >= 4 && containerNames.has(parts[2])) {
         return parts[3];
       }
@@ -21638,44 +21654,86 @@ function inferProjectFromLine(d) {
   return null;
 }
 var fileCache = /* @__PURE__ */ new Map();
-var convMetaCache = { fetchedAt: 0, byId: /* @__PURE__ */ new Map() };
-async function fetchConversationMeta() {
-  const now = Date.now();
-  if (now - convMetaCache.fetchedAt < 15e3) {
-    return convMetaCache.byId;
+var indexDirty = false;
+var indexFlushTimer = null;
+var indexFilePath = "";
+function initDiskIndex(dataDir) {
+  if (!dataDir) return;
+  indexFilePath = import_node_path.default.join(dataDir, "session-index-v1.json");
+  try {
+    if (!import_node_fs.default.existsSync(indexFilePath)) return;
+    const raw = JSON.parse(import_node_fs.default.readFileSync(indexFilePath, "utf-8"));
+    if (raw && typeof raw === "object" && raw.entries) {
+      for (const [fp, entry] of Object.entries(raw.entries)) {
+        if (entry && entry.key && entry.parsed) {
+          fileCache.set(fp, entry);
+        }
+      }
+    }
+  } catch {
   }
-  convMetaCache.fetchedAt = now;
+}
+function scheduleIndexFlush() {
+  if (!indexFilePath) return;
+  indexDirty = true;
+  if (indexFlushTimer) return;
+  indexFlushTimer = setTimeout(() => {
+    indexFlushTimer = null;
+    if (!indexDirty) return;
+    indexDirty = false;
+    try {
+      const entries = {};
+      for (const [k, v] of fileCache.entries()) {
+        entries[k] = v;
+      }
+      import_node_fs.default.mkdirSync(import_node_path.default.dirname(indexFilePath), { recursive: true });
+      import_node_fs.default.writeFileSync(indexFilePath, JSON.stringify({ entries }), "utf-8");
+    } catch {
+    }
+  }, 1500);
+  indexFlushTimer.unref?.();
+}
+var convMetaCache = { fetchedAt: 0, inFlight: false, byId: /* @__PURE__ */ new Map() };
+function refreshConversationMetaInBackground() {
+  const now = Date.now();
+  if (convMetaCache.inFlight || now - convMetaCache.fetchedAt < 2e4) {
+    return;
+  }
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
-  if (!addr || !csrf) return convMetaCache.byId;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 800);
-    const resp = await fetch(`http://${addr}/product.v1.ConversationService/ListConversations`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Connect-Protocol-Version": "1",
-        "x-antigravity-csrf-token": csrf
-      },
-      body: JSON.stringify({ pageSize: 100, includeArchived: true }),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-    if (!resp.ok) return convMetaCache.byId;
-    const data = await resp.json();
+  if (!addr || !csrf) return;
+  convMetaCache.inFlight = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
+  timer.unref?.();
+  fetch(`http://${addr}/product.v1.ConversationService/ListConversations`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1",
+      "x-antigravity-csrf-token": csrf
+    },
+    body: JSON.stringify({ pageSize: 100, includeArchived: true }),
+    signal: controller.signal
+  }).then((resp) => resp.ok ? resp.json() : null).then((data) => {
+    if (!data) return;
     const map = /* @__PURE__ */ new Map();
     for (const c of data.conversations || []) {
       if (!c?.id) continue;
-      const title = c.annotations?.title || c.state?.summary || "";
-      const projectId = c.metadata?.projectId || "";
-      const runState = c.state?.runState || "";
-      map.set(c.id, { title, projectId, runState });
+      map.set(c.id, {
+        title: c.annotations?.title || c.state?.summary || "",
+        projectId: c.metadata?.projectId || "",
+        runState: c.state?.runState || ""
+      });
     }
     convMetaCache.byId = map;
-  } catch {
-  }
-  return convMetaCache.byId;
+    convMetaCache.fetchedAt = Date.now();
+  }).catch(() => {
+    convMetaCache.fetchedAt = Date.now();
+  }).finally(() => {
+    clearTimeout(timer);
+    convMetaCache.inFlight = false;
+  });
 }
 function parseTranscriptFile(filePath, cid, stat) {
   const cacheKey = `${stat.mtimeMs}:${stat.size}`;
@@ -21696,6 +21754,9 @@ function parseTranscriptFile(filePath, cid, stat) {
   const modelCounts = /* @__PURE__ */ new Map();
   for (const line of lines) {
     if (!line || line[0] !== "{") continue;
+    const isPlanner = line.includes('"PLANNER_RESPONSE"');
+    const needUserTitle = !titleHint && line.includes('"USER_INPUT"');
+    if (!isPlanner && !needUserTitle) continue;
     let d;
     try {
       d = JSON.parse(line);
@@ -21715,7 +21776,6 @@ function parseTranscriptFile(filePath, cid, stat) {
       const model = String(d.model || "unknown");
       const createdAt = d.created_at || new Date(stat.mtimeMs).toISOString();
       const tsMs = Date.parse(createdAt) || stat.mtimeMs;
-      const toolNames = Array.isArray(d.tool_calls) ? d.tool_calls.map((t) => t?.name).filter(Boolean).slice(0, 4) : [];
       modelCounts.set(model, (modelCounts.get(model) || 0) + 1);
       rawSteps.push({
         stepIndex: d.step_index ?? rawSteps.length,
@@ -21724,8 +21784,7 @@ function parseTranscriptFile(filePath, cid, stat) {
         model,
         inputTokens: inp,
         cacheReadTokens: cache,
-        outputTokens: out,
-        toolNames
+        outputTokens: out
       });
     }
   }
@@ -21749,6 +21808,7 @@ function parseTranscriptFile(filePath, cid, stat) {
     rawSteps
   };
   fileCache.set(filePath, { key: cacheKey, parsed });
+  scheduleIndexFlush();
   return parsed;
 }
 function enrichSteps(rawSteps, lowHitThreshold) {
@@ -21758,7 +21818,7 @@ function enrichSteps(rawSteps, lowHitThreshold) {
     const totalInput = st.inputTokens + st.cacheReadTokens;
     const hitRate = totalInput > 0 ? st.cacheReadTokens / totalInput * 100 : 0;
     const gapSeconds = prevTsMs !== null ? Math.max(0, (st.tsMs - prevTsMs) / 1e3) : 0;
-    let isColdStart = idx === 0;
+    const isColdStart = idx === 0;
     let coldAlert = false;
     let coldReason = "";
     if (idx > 0 && prevTotalIn >= 5e3 && hitRate < lowHitThreshold) {
@@ -21808,8 +21868,9 @@ function formatLocalHourKey(tsMs) {
   const d = new Date(tsMs);
   return `${String(d.getHours()).padStart(2, "0")}:00`;
 }
-async function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAULT_BRAIN_DIR, lowHitThreshold = 50 } = {}) {
-  const convMeta = await fetchConversationMeta();
+function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAULT_BRAIN_DIR, lowHitThreshold = 50 } = {}) {
+  refreshConversationMetaInBackground();
+  const convMeta = convMetaCache.byId;
   const sessions = [];
   if (!import_node_fs.default.existsSync(brainDir)) {
     return sessions;
@@ -21889,14 +21950,22 @@ async function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAULT
   sessions.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return sessions;
 }
-async function buildDashboardSnapshot({
+function prewarmCache({ dataDir, brainDir } = {}) {
+  initDiskIndex(dataDir);
+  refreshConversationMetaInBackground();
+  try {
+    scanAllSessions({ brainDir });
+  } catch {
+  }
+}
+function buildDashboardSnapshot({
   range = "7d",
   sessionId = "",
   lowHitThreshold = 50,
   prefs = {},
   brainDir
 } = {}) {
-  const allSessions = await scanAllSessions({ brainDir, lowHitThreshold });
+  const allSessions = scanAllSessions({ brainDir, lowHitThreshold });
   const cutoffMs = getRangeCutoffMs(range);
   let totalFreshInput = 0;
   let totalCacheRead = 0;
@@ -22050,7 +22119,7 @@ async function buildDashboardSnapshot({
     estimatedCostUsd: activeSess.estimatedCostUsd,
     withoutCacheCostUsd: activeSess.withoutCacheCostUsd,
     savedCostUsd: activeSess.savedCostUsd,
-    steps: activeSess.steps.slice(-80)
+    steps: activeSess.steps.slice(-500)
   } : null;
   const sessionOptions = allSessions.slice(0, 30).map((s) => ({
     id: s.id,
@@ -22097,7 +22166,8 @@ var DEFAULT_PREFS = {
   refreshIntervalSec: 3,
   lowHitThreshold: 50,
   currency: "USD",
-  cnyRate: 7.2
+  cnyRate: 7.2,
+  stepWindow: 24
 };
 function parseArgs(argv) {
   const opts = { dataDir: "", htmlPath: "" };
@@ -22121,7 +22191,8 @@ function loadPrefs() {
       refreshIntervalSec: Number.isFinite(parsed.refreshIntervalSec) ? parsed.refreshIntervalSec : DEFAULT_PREFS.refreshIntervalSec,
       lowHitThreshold: Number.isFinite(parsed.lowHitThreshold) ? parsed.lowHitThreshold : DEFAULT_PREFS.lowHitThreshold,
       currency: parsed.currency === "CNY" ? "CNY" : "USD",
-      cnyRate: Number.isFinite(parsed.cnyRate) && parsed.cnyRate > 0 ? parsed.cnyRate : DEFAULT_PREFS.cnyRate
+      cnyRate: Number.isFinite(parsed.cnyRate) && parsed.cnyRate > 0 ? parsed.cnyRate : DEFAULT_PREFS.cnyRate,
+      stepWindow: [0, 12, 24, 48, 96].includes(Number(parsed.stepWindow)) ? Number(parsed.stepWindow) : DEFAULT_PREFS.stepWindow
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -22133,7 +22204,8 @@ function savePrefs(partial2) {
     refreshIntervalSec: partial2.refreshIntervalSec !== void 0 ? Math.max(0, Math.min(300, Math.round(Number(partial2.refreshIntervalSec)))) : current.refreshIntervalSec,
     lowHitThreshold: partial2.lowHitThreshold !== void 0 ? Math.max(10, Math.min(95, Math.round(Number(partial2.lowHitThreshold)))) : current.lowHitThreshold,
     currency: partial2.currency === "CNY" || partial2.currency === "USD" ? partial2.currency : current.currency,
-    cnyRate: partial2.cnyRate !== void 0 && Number(partial2.cnyRate) > 0 ? Number(partial2.cnyRate) : current.cnyRate
+    cnyRate: partial2.cnyRate !== void 0 && Number(partial2.cnyRate) > 0 ? Number(partial2.cnyRate) : current.cnyRate,
+    stepWindow: partial2.stepWindow !== void 0 && [0, 12, 24, 48, 96].includes(Number(partial2.stepWindow)) ? Number(partial2.stepWindow) : current.stepWindow
   };
   try {
     import_node_fs2.default.mkdirSync(DATA_DIR, { recursive: true });
@@ -22158,8 +22230,22 @@ function formatSummaryText(snap) {
 }
 var server = new McpServer({
   name: "token-monitor",
-  version: "0.1.0"
+  version: "0.2.0"
 });
+var cachedHtml = { mtimeMs: 0, text: "" };
+function readAppHtmlCached() {
+  try {
+    const st = import_node_fs2.default.statSync(HTML_PATH);
+    if (cachedHtml.text && cachedHtml.mtimeMs === st.mtimeMs) {
+      return cachedHtml.text;
+    }
+    const text = import_node_fs2.default.readFileSync(HTML_PATH, "utf-8");
+    cachedHtml = { mtimeMs: st.mtimeMs, text };
+    return text;
+  } catch {
+    return import_node_fs2.default.readFileSync(HTML_PATH, "utf-8");
+  }
+}
 server.registerResource(
   "token-monitor-app",
   APP_URI,
@@ -22174,7 +22260,7 @@ server.registerResource(
     }
   },
   async () => {
-    const html = import_node_fs2.default.readFileSync(HTML_PATH, "utf-8");
+    const html = readAppHtmlCached();
     return {
       contents: [
         {
@@ -22262,7 +22348,8 @@ server.registerTool(
       refreshIntervalSec: external_exports.number().min(0).max(300).optional(),
       lowHitThreshold: external_exports.number().min(10).max(95).optional(),
       currency: external_exports.enum(["USD", "CNY"]).optional(),
-      cnyRate: external_exports.number().positive().optional()
+      cnyRate: external_exports.number().positive().optional(),
+      stepWindow: external_exports.union([external_exports.literal(0), external_exports.literal(12), external_exports.literal(24), external_exports.literal(48), external_exports.literal(96)]).optional()
     },
     _meta: {
       ui: {
@@ -22281,6 +22368,13 @@ server.registerTool(
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  setImmediate(() => {
+    try {
+      readAppHtmlCached();
+    } catch {
+    }
+    prewarmCache({ dataDir: DATA_DIR });
+  });
 }
 main().catch((err) => {
   console.error("[token-monitor] fatal error:", err);
