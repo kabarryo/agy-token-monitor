@@ -4,14 +4,17 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Antigravity Token Monitor', version: '0.1.0' }, {});
+const app = new App({ name: 'Antigravity Token Monitor', version: '0.1.1' }, {});
 
 const state = {
   data: null,
   activeTab: window.innerWidth >= 720 ? 'overview' : 'live',
   userPickedTab: false,
+  viewportWidth: window.innerWidth || 360,
   range: '7d',
   selectedSessionId: '', // '' = auto-follow latest active session
+  pinnedStepIdx: null,
+  pinnedSeriesIdx: null,
   searchQuery: '',
   sortBy: 'recent',
   prefs: {
@@ -26,6 +29,14 @@ const state = {
   timerId: null,
   connected: false,
 };
+
+function isNarrow() {
+  return state.viewportWidth < 420;
+}
+
+function isCardTableMode() {
+  return state.viewportWidth < 540;
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -180,22 +191,42 @@ function updateRefreshButton() {
   }
 }
 
-// ---------- SVG Charts ----------
+function formatStepReadout(st) {
+  if (!st) return '悬停或点击柱条查看单步详情';
+  const extra = st.coldAlert ? ` · ⚠${st.coldReason}` : '';
+  return `#${st.stepIndex}: 命中 ${st.hitRate.toFixed(1)}% · 缓 ${fmtTokens(st.cacheReadTokens)} / 新 ${fmtTokens(st.inputTokens)} / 出 ${fmtTokens(st.outputTokens)} (${fmtCost(st.estimatedCostUsd)})${extra}`;
+}
+
+function formatSeriesReadout(item) {
+  if (!item) return '悬停或点击柱条查看时段详情';
+  const tot = item.freshInput + item.cacheRead;
+  const rate = tot > 0 ? ((item.cacheRead / tot) * 100).toFixed(1) : '0.0';
+  return `${item.label}: 命中 ${rate}% · 缓 ${fmtTokens(item.cacheRead)} / 新 ${fmtTokens(item.freshInput)} / 出 ${fmtTokens(item.output)} (${item.steps}步)`;
+}
+
+// ---------- Responsive SVG Charts ----------
+
+function getShownSteps(steps) {
+  const maxBars = isNarrow() ? 12 : state.viewportWidth < 600 ? 18 : 28;
+  return (steps || []).slice(-maxBars);
+}
 
 function buildStepChartSvg(steps) {
-  if (!steps || steps.length === 0) {
+  const shown = getShownSteps(steps);
+  if (shown.length === 0) {
     return '<div class="empty-state">暂无步骤数据</div>';
   }
-  const shown = steps.slice(-28);
-  const W = 440;
-  const H = 136;
-  const padL = 34;
-  const padR = 8;
-  const padT = 12;
-  const padB = 22;
+
+  const narrow = isNarrow();
+  const W = narrow ? 280 : 440;
+  const H = narrow ? 116 : 134;
+  const padL = 32;
+  const padR = 6;
+  const padT = 10;
+  const padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const gap = shown.length > 18 ? 3 : 5;
+  const gap = shown.length > 16 ? 3 : 5;
   const barW = Math.max(8, Math.floor((plotW - gap * (shown.length - 1)) / shown.length));
   const usedW = barW * shown.length + gap * (shown.length - 1);
   const startX = padL + Math.max(0, Math.floor((plotW - usedW) / 2));
@@ -203,8 +234,8 @@ function buildStepChartSvg(steps) {
   const y80 = padT + plotH * 0.2;
   const thr = state.prefs.lowHitThreshold;
   const yThr = padT + plotH * (1 - thr / 100);
-
-  const labelStep = shown.length > 14 ? Math.ceil(shown.length / 8) : 1;
+  const maxLabels = narrow ? 5 : 8;
+  const labelStep = shown.length > maxLabels ? Math.ceil(shown.length / maxLabels) : 1;
 
   const bars = shown
     .map((st, idx) => {
@@ -215,13 +246,14 @@ function buildStepChartSvg(steps) {
       const fill = st.isColdStart
         ? 'var(--color-text-tertiary, #71717a)'
         : rateColorCss(r);
+      const isPinned = state.pinnedStepIdx === idx;
       const showLabel = idx === 0 || idx === shown.length - 1 || idx % labelStep === 0;
       return `
         <g class="step-bar-group" data-step-idx="${idx}" style="cursor:pointer;">
-          <rect x="${x}" y="${padT}" width="${barW}" height="${plotH}" rx="3" fill="transparent"></rect>
-          <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="3" fill="${fill}" opacity="0.92"></rect>
-          ${st.coldAlert ? `<circle cx="${x + barW / 2}" cy="${Math.max(padT + 4, y - 5)}" r="3" fill="var(--color-text-danger, #f87171)"></circle>` : ''}
-          ${showLabel ? `<text x="${x + barW / 2}" y="${H - 5}" text-anchor="middle" font-size="11" fill="var(--color-text-tertiary, #8b909a)">#${st.stepIndex}</text>` : ''}
+          <rect x="${x}" y="${padT}" width="${barW}" height="${plotH}" rx="3" fill="${isPinned ? 'var(--color-border-primary, rgba(255,255,255,0.12))' : 'transparent'}"></rect>
+          <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="3" fill="${fill}" opacity="${isPinned ? '1' : '0.9'}"></rect>
+          ${st.coldAlert ? `<circle cx="${x + barW / 2}" cy="${Math.max(padT + 4, y - 4)}" r="2.8" fill="var(--color-text-danger, #f87171)"></circle>` : ''}
+          ${showLabel ? `<text x="${x + barW / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--color-text-tertiary, #8b909a)">#${st.stepIndex}</text>` : ''}
         </g>
       `;
     })
@@ -239,25 +271,32 @@ function buildStepChartSvg(steps) {
   `;
 }
 
+function getShownSeries(series) {
+  const maxCols = isNarrow() ? 7 : 14;
+  return (series || []).slice(-maxCols);
+}
+
 function buildSeriesChartSvg(series) {
-  if (!series || series.length === 0) {
+  const shown = getShownSeries(series);
+  if (shown.length === 0) {
     return '<div class="empty-state">该时间范围内暂无调用记录</div>';
   }
-  const W = 520;
-  const H = 175;
-  const padL = 10;
-  const padR = 10;
-  const padT = 14;
-  const padB = 26;
+  const narrow = isNarrow();
+  const W = narrow ? 280 : 520;
+  const H = narrow ? 136 : 172;
+  const padL = 6;
+  const padR = 6;
+  const padT = 12;
+  const padB = 22;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const maxVal = Math.max(1, ...series.map((x) => x.cacheRead + x.freshInput + x.output));
-  const gap = series.length > 10 ? 8 : 14;
-  const bw = Math.min(44, Math.max(12, Math.floor((plotW - gap * (series.length - 1)) / series.length)));
-  const usedW = bw * series.length + gap * (series.length - 1);
+  const maxVal = Math.max(1, ...shown.map((x) => x.cacheRead + x.freshInput + x.output));
+  const gap = narrow ? 7 : shown.length > 10 ? 8 : 14;
+  const bw = Math.min(42, Math.max(12, Math.floor((plotW - gap * (shown.length - 1)) / shown.length)));
+  const usedW = bw * shown.length + gap * (shown.length - 1);
   const startX = padL + Math.max(0, Math.floor((plotW - usedW) / 2));
 
-  const cols = series
+  const cols = shown
     .map((item, idx) => {
       const x = startX + idx * (bw + gap);
       const hCache = (item.cacheRead / maxVal) * plotH;
@@ -266,14 +305,15 @@ function buildSeriesChartSvg(series) {
       const yCache = padT + plotH - hCache;
       const yFresh = yCache - hFresh;
       const yOut = Math.max(padT, yFresh - hOut);
+      const lbl = narrow ? String(item.label).replace(':00', '时') : item.label;
 
       return `
         <g class="series-bar-group" data-series-idx="${idx}" style="cursor:pointer;">
-          <rect x="${x}" y="${padT}" width="${bw}" height="${plotH}" rx="3" fill="transparent"></rect>
+          <rect x="${x}" y="${padT}" width="${bw}" height="${plotH}" rx="3" fill="${state.pinnedSeriesIdx === idx ? 'var(--color-border-primary, rgba(255,255,255,0.1))' : 'transparent'}"></rect>
           <rect x="${x}" y="${yCache}" width="${bw}" height="${hCache}" rx="2" fill="var(--color-text-success, #34d399)" opacity="0.88"></rect>
           <rect x="${x}" y="${yFresh}" width="${bw}" height="${hFresh}" rx="2" fill="var(--color-text-info, #60a5fa)" opacity="0.92"></rect>
           <rect x="${x}" y="${yOut}" width="${bw}" height="${hOut}" rx="2" fill="var(--color-text-warning, #fbbf24)" opacity="0.95"></rect>
-          <text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--color-text-tertiary, #8b909a)">${esc(item.label)}</text>
+          <text x="${x + bw / 2}" y="${H - 5}" text-anchor="middle" font-size="11" fill="var(--color-text-tertiary, #8b909a)">${esc(lbl)}</text>
         </g>
       `;
     })
@@ -293,11 +333,12 @@ function renderLiveTab() {
   const snap = state.data;
   const sel = snap?.selectedSession;
   const options = snap?.sessionOptions || [];
+  const narrow = isNarrow();
 
   const optionHtml = [
     `<option value="" ${state.selectedSessionId === '' ? 'selected' : ''}>⚡ 自动跟随最新活跃会话</option>`,
     ...options.map((o) => {
-      const label = `[${o.shortId}] ${o.title} (${o.hitRate}% · ${o.stepCount}步)`;
+      const label = `[${o.shortId}] ${o.title} (${o.hitRate}%)`;
       return `<option value="${esc(o.id)}" ${state.selectedSessionId === o.id ? 'selected' : ''}>${esc(label)}</option>`;
     }),
   ].join('');
@@ -314,24 +355,29 @@ function renderLiveTab() {
     sel.hitRate >= 80 ? '缓存高效' : sel.hitRate >= state.prefs.lowHitThreshold ? '命中一般' : '低命中警告';
   const badgeCls = rateClass(sel.hitRate);
   const freshPct = Math.max(0, 100 - sel.hitRate).toFixed(1);
-  const shownSteps = sel.steps || [];
+  const allSteps = sel.steps || [];
+  const shownChartSteps = getShownSteps(allSteps);
+  const pinnedStep =
+    state.pinnedStepIdx !== null && shownChartSteps[state.pinnedStepIdx]
+      ? shownChartSteps[state.pinnedStepIdx]
+      : null;
 
   const alertBanner =
     sel.coldAlertCount > 0
       ? `
         <div class="alert-box">
-          <span class="color-warn" style="font-weight:700;">⚠</span>
-          <div>
-            <div><strong>检测到 ${sel.coldAlertCount} 次低命中 / 掉缓存告警</strong>（阈值 &lt; ${state.prefs.lowHitThreshold}%）</div>
+          <span class="color-warn" style="font-weight:700;flex-shrink:0;">⚠</span>
+          <div style="min-width:0;">
+            <div><strong>${sel.coldAlertCount} 次掉缓存告警</strong> <span class="muted">(&lt;${state.prefs.lowHitThreshold}%)</span></div>
             <div class="muted" style="font-size:11px;margin-top:2px;">
-              告警步骤累计产生 <strong>${fmtTokens(sel.coldWastedTokens)}</strong> 未命中新增输入；可在下方步骤明细查看具体原因与闲置间隔。
+              多产生 <strong class="mono">${fmtTokens(sel.coldWastedTokens)}</strong> 未命中新增输入
             </div>
           </div>
         </div>
       `
       : '';
 
-  const stepsHtml = [...shownSteps]
+  const stepsHtml = [...allSteps]
     .reverse()
     .slice(0, 25)
     .map((st) => {
@@ -339,49 +385,49 @@ function renderLiveTab() {
       const rCls = st.isColdStart ? 'muted' : rateClass(st.hitRate);
       return `
         <div class="step-row ${st.coldAlert ? 'alert' : ''}">
-          <div class="step-left">
+          <div class="step-top">
             <div class="step-meta">
               <strong class="mono">#${st.stepIndex}</strong>
               <span class="subtle mono">${fmtTimeShort(st.createdAt)}</span>
               ${gapText ? `<span class="tag">间隔 ${gapText}</span>` : ''}
-              <span class="tag">${esc(st.model)}</span>
-              ${st.isColdStart ? `<span class="tag">首步冷启动</span>` : ''}
+              ${st.isColdStart ? `<span class="tag">冷启动</span>` : ''}
+              <span class="tag step-model-tag">${esc(st.model)}</span>
             </div>
-            ${st.coldAlert ? `<div class="color-bad" style="font-size:11px;">⚠ ${esc(st.coldReason)}</div>` : ''}
+            <span class="step-rate mono ${rCls}">${st.hitRate.toFixed(1)}%</span>
           </div>
-          <div class="step-right">
-            <div class="mono" style="font-size:13px;font-weight:700;"><span class="${rCls}">${st.hitRate.toFixed(1)}%</span></div>
-            <div class="mono subtle" style="font-size:11px;">新 ${fmtTokens(st.inputTokens)} · 缓 ${fmtTokens(st.cacheReadTokens)} · 出 ${fmtTokens(st.outputTokens)} · ${fmtCost(st.estimatedCostUsd)}</div>
+          <div class="step-bottom mono">
+            <span class="step-tokens">新 ${fmtTokens(st.inputTokens)} · 缓 ${fmtTokens(st.cacheReadTokens)} · 出 ${fmtTokens(st.outputTokens)}</span>
+            <span style="flex-shrink:0;">${fmtCost(st.estimatedCostUsd)}</span>
           </div>
+          ${st.coldAlert ? `<div class="color-bad" style="font-size:11px;">⚠ ${esc(st.coldReason)}</div>` : ''}
         </div>
       `;
     })
     .join('');
 
   return `
-    <div style="display:flex;flex-direction:column;gap:10px;">
+    <div style="display:flex;flex-direction:column;gap:9px;">
       <!-- Session Picker -->
-      <div style="display:flex;gap:6px;align-items:center;">
-        <select id="live-session-select" class="select-ctrl" style="flex:1;min-width:0;">
-          ${optionHtml}
-        </select>
-      </div>
+      <select id="live-session-select" class="select-ctrl" style="width:100%;">
+        ${optionHtml}
+      </select>
 
-      <!-- Active Session Info + Hero Cache Card -->
+      <!-- Hero Cache Card -->
       <div class="card">
         <div class="hero-row">
           <div style="min-width:0;">
-            <div class="muted" style="font-size:11px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span>当前会话缓存命中率</span>
-              <span class="tag">${esc(sel.project)}</span>
-              <span class="tag">${esc(sel.primaryModel)}</span>
-            </div>
-            <div style="display:flex;align-items:baseline;gap:8px;margin-top:4px;flex-wrap:wrap;">
+            <div class="muted" style="font-size:11px;">当前会话缓存命中率</div>
+            <div style="display:flex;align-items:baseline;gap:7px;margin-top:3px;flex-wrap:wrap;">
               <span class="hero-value tabular ${badgeCls}">${sel.hitRate.toFixed(1)}%</span>
-              <span class="muted tabular" style="font-size:12px;">最近一步 ${sel.lastStepHitRate.toFixed(1)}%</span>
+              <span class="muted tabular" style="font-size:11px;">最近 ${sel.lastStepHitRate.toFixed(1)}%</span>
             </div>
           </div>
           <span class="badge ${badgeCls}">${badgeText}</span>
+        </div>
+
+        <div class="hero-tags">
+          <span class="tag" title="${esc(sel.project)}">${esc(sel.project)}</span>
+          <span class="tag" title="${esc(sel.primaryModel)}">${esc(sel.primaryModel)}</span>
         </div>
 
         <div style="margin-top:10px;">
@@ -390,65 +436,71 @@ function renderLiveTab() {
             <div class="progress-seg-fresh" style="width:${freshPct}%"></div>
           </div>
           <div class="legend-row">
-            <span class="legend-item">
+            <span class="legend-item" title="缓存读取 ${sel.cacheRead.toLocaleString()}">
               <span class="dot-swatch" style="background:var(--color-text-success,#34d399);"></span>
-              缓存读取 <strong class="mono">${sel.cacheRead.toLocaleString()}</strong>
+              缓存 <strong class="mono">${narrow ? fmtTokens(sel.cacheRead) : sel.cacheRead.toLocaleString()}</strong>
             </span>
-            <span class="legend-item">
+            <span class="legend-item" title="新增输入 ${sel.freshInput.toLocaleString()}">
               <span class="dot-swatch" style="background:var(--color-text-info,#60a5fa);"></span>
-              新增输入 <strong class="mono">${sel.freshInput.toLocaleString()}</strong>
+              新增 <strong class="mono">${narrow ? fmtTokens(sel.freshInput) : sel.freshInput.toLocaleString()}</strong>
             </span>
           </div>
         </div>
 
-        <!-- Cost Estimate Bar -->
-        <div class="card-subtle" style="margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:12px;">
-          <span>折算参考费用: <strong class="mono">${fmtCost(sel.estimatedCostUsd)}</strong></span>
-          <span class="color-good">缓存已省: <strong class="mono">${fmtCost(sel.savedCostUsd)}</strong></span>
-          <span class="subtle" style="font-size:11px;">(按公开 API 单价估算)</span>
+        <!-- 2-Column Cost Strip -->
+        <div class="cost-grid">
+          <div class="cost-cell" title="按公开 API 参考单价估算">
+            <div class="cost-label">折算参考费</div>
+            <div class="cost-val mono">${fmtCost(sel.estimatedCostUsd)}</div>
+          </div>
+          <div class="cost-cell" title="相比无缓存时节省的参考费用">
+            <div class="cost-label">缓存已省</div>
+            <div class="cost-val mono color-good">${fmtCost(sel.savedCostUsd)}</div>
+          </div>
         </div>
       </div>
 
       ${alertBanner}
 
-      <!-- 4 KPI Tiles -->
+      <!-- 4 Compact KPI Tiles -->
       <div class="grid-4">
-        <div class="card">
+        <div class="kpi-card">
           <div class="kpi-label">总输入 (含缓存)</div>
           <div class="kpi-num mono">${fmtTokens(sel.totalInput)}</div>
           <div class="kpi-sub mono">新增 ${fmtTokens(sel.freshInput)}</div>
         </div>
-        <div class="card">
+        <div class="kpi-card">
           <div class="kpi-label">缓存读取</div>
           <div class="kpi-num mono color-good">${fmtTokens(sel.cacheRead)}</div>
           <div class="kpi-sub mono">占比 ${sel.hitRate.toFixed(1)}%</div>
         </div>
-        <div class="card">
+        <div class="kpi-card">
           <div class="kpi-label">总输出</div>
           <div class="kpi-num mono">${fmtTokens(sel.output)}</div>
           <div class="kpi-sub mono">均步 ${fmtTokens(Math.round(sel.output / Math.max(1, sel.stepCount)))}</div>
         </div>
-        <div class="card">
+        <div class="kpi-card">
           <div class="kpi-label">调用步数</div>
           <div class="kpi-num mono">${sel.stepCount} 步</div>
-          <div class="kpi-sub">告警 ${sel.coldAlertCount} 次</div>
+          <div class="kpi-sub ${sel.coldAlertCount > 0 ? 'color-warn' : ''}">告警 ${sel.coldAlertCount} 次</div>
         </div>
       </div>
 
       <!-- Per-Step Chart -->
       <div class="card">
         <div class="card-header">
-          <span class="card-title">每步缓存命中率波动</span>
-          <span id="live-chart-hover" class="muted mono" style="font-size:11px;">悬停柱条查看详情</span>
+          <span class="card-title">每步缓存命中率</span>
+          <span class="subtle mono" style="font-size:11px;">近 ${shownChartSteps.length} 步</span>
         </div>
-        ${buildStepChartSvg(shownSteps)}
+        <div id="live-chart-hover" class="chart-readout mono">${esc(formatStepReadout(pinnedStep))}</div>
+        ${buildStepChartSvg(allSteps)}
       </div>
 
       <!-- Step List -->
       <div class="card">
         <div class="card-header">
-          <span class="card-title">步骤明细（倒序，最近 ${Math.min(25, shownSteps.length)} 步）</span>
-          <span class="subtle" style="font-size:11px;">会话: ${esc(sel.shortId)}</span>
+          <span class="card-title">步骤明细（倒序）</span>
+          <span class="subtle mono" style="font-size:11px;">${esc(sel.shortId)}</span>
         </div>
         <div class="step-list">
           ${stepsHtml}
@@ -465,11 +517,16 @@ function renderOverviewTab() {
   const models = snap.models || [];
   const projects = snap.projects || [];
   const series = snap.series || [];
+  const shownSeries = getShownSeries(series);
+  const pinnedBucket =
+    state.pinnedSeriesIdx !== null && shownSeries[state.pinnedSeriesIdx]
+      ? shownSeries[state.pinnedSeriesIdx]
+      : null;
 
   const ranges = [
     { key: 'today', label: '今天' },
-    { key: '7d', label: '近 7 天' },
-    { key: '30d', label: '近 30 天' },
+    { key: '7d', label: '7天' },
+    { key: '30d', label: '30天' },
     { key: 'all', label: '全部' },
   ];
 
@@ -479,8 +536,8 @@ function renderOverviewTab() {
           (m) => `
         <div class="breakdown-item">
           <div class="breakdown-top">
-            <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.model)}</strong>
-            <span class="mono muted">${fmtTokens(m.totalInput)} · <span class="${rateClass(m.hitRate)}" style="font-weight:700;">${m.hitRate.toFixed(1)}%</span> · ${fmtCost(m.estimatedCostUsd)}</span>
+            <span class="breakdown-name" title="${esc(m.model)}">${esc(m.model)}</span>
+            <span class="mono muted" style="font-size:11px;">${fmtTokens(m.totalInput)} · <span class="${rateClass(m.hitRate)}" style="font-weight:700;">${m.hitRate.toFixed(1)}%</span> · ${fmtCost(m.estimatedCostUsd)}</span>
           </div>
           <div class="bar-bg"><div class="bar-fill" style="width:${Math.max(2, m.sharePct)}%;"></div></div>
         </div>
@@ -496,8 +553,8 @@ function renderOverviewTab() {
           (p) => `
         <div class="breakdown-item">
           <div class="breakdown-top">
-            <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.project)} <span class="subtle" style="font-weight:400;">(${p.sessions}会话)</span></strong>
-            <span class="mono muted">${fmtTokens(p.totalInput)} · <span class="${rateClass(p.hitRate)}" style="font-weight:700;">${p.hitRate.toFixed(1)}%</span>${p.coldAlerts > 0 ? ` · <span class="color-bad">⚠${p.coldAlerts}</span>` : ''}</span>
+            <span class="breakdown-name" title="${esc(p.project)}">${esc(p.project)} <span class="subtle" style="font-weight:400;">(${p.sessions})</span></span>
+            <span class="mono muted" style="font-size:11px;">${fmtTokens(p.totalInput)} · <span class="${rateClass(p.hitRate)}" style="font-weight:700;">${p.hitRate.toFixed(1)}%</span>${p.coldAlerts > 0 ? ` · <span class="color-bad">⚠${p.coldAlerts}</span>` : ''}</span>
           </div>
           <div class="bar-bg"><div class="bar-fill" style="width:${Math.max(2, p.sharePct)}%;background:var(--color-text-success,#34d399);"></div></div>
         </div>
@@ -507,9 +564,9 @@ function renderOverviewTab() {
     : '<div class="empty-state">暂无项目分组数据</div>';
 
   return `
-    <div style="display:flex;flex-direction:column;gap:10px;">
+    <div style="display:flex;flex-direction:column;gap:9px;">
       <!-- Range Selector -->
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+      <div class="range-bar">
         <div class="pill-group">
           ${ranges
             .map(
@@ -518,30 +575,30 @@ function renderOverviewTab() {
             )
             .join('')}
         </div>
-        <span class="subtle" style="font-size:11px;">费用为 API 公开参考价估算</span>
+        <span class="subtle" style="font-size:11px;">费用按 API 参考价估算</span>
       </div>
 
       <!-- 4 Global KPI Cards -->
       <div class="grid-4">
-        <div class="card">
+        <div class="kpi-card">
           <div class="kpi-label">平均缓存命中率</div>
           <div class="kpi-num mono ${rateClass(s.avgHitRate)}">${s.avgHitRate.toFixed(1)}%</div>
           <div class="kpi-sub mono">复用 ${fmtTokens(s.totalCacheRead)}</div>
         </div>
-        <div class="card">
+        <div class="kpi-card">
           <div class="kpi-label">总输入 (含缓存)</div>
           <div class="kpi-num mono">${fmtTokens(s.totalInput)}</div>
-          <div class="kpi-sub mono">新增 ${fmtTokens(s.totalFreshInput)} · 出 ${fmtTokens(s.totalOutput)}</div>
+          <div class="kpi-sub mono">新 ${fmtTokens(s.totalFreshInput)} · 出 ${fmtTokens(s.totalOutput)}</div>
         </div>
-        <div class="card">
-          <div class="kpi-label">折算费用估算</div>
+        <div class="kpi-card">
+          <div class="kpi-label">折算参考费</div>
           <div class="kpi-num mono">${fmtCost(s.estimatedCostUsd)}</div>
-          <div class="kpi-sub color-good mono">缓存省 ${fmtCost(s.savedCostUsd)}</div>
+          <div class="kpi-sub color-good mono">省 ${fmtCost(s.savedCostUsd)}</div>
         </div>
-        <div class="card">
+        <div class="kpi-card">
           <div class="kpi-label">会话 / 步数</div>
           <div class="kpi-num mono">${s.sessionCount} / ${s.stepCount}</div>
-          <div class="kpi-sub ${s.coldAlertCount > 0 ? 'color-warn' : ''}">掉缓存告警 ${s.coldAlertCount} 次</div>
+          <div class="kpi-sub ${s.coldAlertCount > 0 ? 'color-warn' : ''}">告警 ${s.coldAlertCount} 次</div>
         </div>
       </div>
 
@@ -549,8 +606,9 @@ function renderOverviewTab() {
       <div class="card">
         <div class="card-header">
           <span class="card-title">${state.range === 'today' ? '今日分时 Token 消耗' : 'Token 消耗趋势'}</span>
-          <span id="overview-chart-hover" class="muted mono" style="font-size:11px;">悬停柱条查看详情</span>
+          <span class="subtle mono" style="font-size:11px;">${shownSeries.length} 时段</span>
         </div>
+        <div id="overview-chart-hover" class="chart-readout mono">${esc(formatSeriesReadout(pinnedBucket))}</div>
         ${buildSeriesChartSvg(series)}
         <div class="legend-row">
           <span class="legend-item"><span class="dot-swatch" style="background:var(--color-text-success,#34d399);"></span>缓存读取</span>
@@ -564,15 +622,15 @@ function renderOverviewTab() {
         <div class="card">
           <div class="card-header">
             <span class="card-title">按模型分组</span>
-            <span class="subtle" style="font-size:11px;">${models.length} 个模型</span>
+            <span class="subtle" style="font-size:11px;">${models.length} 个</span>
           </div>
           <div class="breakdown-list">${modelRows}</div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <span class="card-title">按项目 / 工作区分组</span>
-            <span class="subtle" style="font-size:11px;">${projects.length} 个分组</span>
+            <span class="card-title">按项目 / 工作区</span>
+            <span class="subtle" style="font-size:11px;">${projects.length} 个</span>
           </div>
           <div class="breakdown-list">${projectRows}</div>
         </div>
@@ -601,10 +659,42 @@ function renderSessionsTab() {
   else if (state.sortBy === 'cost') rows.sort((a, b) => b.estimatedCostUsd - a.estimatedCostUsd);
   else if (state.sortBy === 'alerts') rows.sort((a, b) => b.coldAlertCount - a.coldAlertCount);
 
-  const bodyHtml = rows.length
-    ? rows
-        .map(
-          (r) => `
+  let listContent = '';
+  if (rows.length === 0) {
+    listContent = '<div class="empty-state">没有匹配的会话记录</div>';
+  } else if (isCardTableMode()) {
+    // Narrow aux_pane: clean clickable vertical cards instead of a cramped 10-col table
+    listContent = `
+      <div class="session-card-list">
+        ${rows
+          .map(
+            (r) => `
+          <div class="session-card session-row" data-session-id="${esc(r.id)}">
+            <div class="session-card-top">
+              <span class="session-card-title" title="${esc(r.title)}">${esc(r.title)}</span>
+              <span class="mono ${rateClass(r.hitRate)}" style="font-weight:700;flex-shrink:0;">
+                ${r.hitRate.toFixed(1)}%${r.coldAlertCount > 0 ? ` <span class="color-bad">⚠${r.coldAlertCount}</span>` : ''}
+              </span>
+            </div>
+            <div class="step-meta">
+              <span class="subtle mono">${fmtDateTime(r.updatedAt)}</span>
+              <span class="tag">${esc(r.project)}</span>
+              <span class="subtle mono">${r.stepCount}步</span>
+            </div>
+            <div class="step-bottom mono">
+              <span class="step-tokens">新 ${fmtTokens(r.freshInput)} · 缓 ${fmtTokens(r.cacheRead)} · 出 ${fmtTokens(r.output)}</span>
+              <span style="flex-shrink:0;">${fmtCost(r.estimatedCostUsd)}</span>
+            </div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  } else {
+    const bodyHtml = rows
+      .map(
+        (r) => `
         <tr class="clickable session-row" data-session-id="${esc(r.id)}">
           <td class="mono subtle">${fmtDateTime(r.updatedAt)}</td>
           <td class="title-cell" title="${esc(r.title)}">
@@ -623,23 +713,10 @@ function renderSessionsTab() {
           </td>
         </tr>
       `
-        )
-        .join('')
-    : `<tr><td colspan="10" class="empty-state">没有匹配的会话记录</td></tr>`;
+      )
+      .join('');
 
-  return `
-    <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;">
-        <input id="sess-search" type="search" class="input-ctrl" style="flex:1;min-width:160px;" placeholder="搜索会话标题 / ID / 项目 / 模型..." value="${esc(state.searchQuery)}" />
-        <select id="sess-sort" class="select-ctrl">
-          <option value="recent" ${state.sortBy === 'recent' ? 'selected' : ''}>按最近活跃</option>
-          <option value="tokens" ${state.sortBy === 'tokens' ? 'selected' : ''}>按总输入最多</option>
-          <option value="lowHit" ${state.sortBy === 'lowHit' ? 'selected' : ''}>按命中率最低</option>
-          <option value="cost" ${state.sortBy === 'cost' ? 'selected' : ''}>按折算费用最高</option>
-          <option value="alerts" ${state.sortBy === 'alerts' ? 'selected' : ''}>按掉缓存告警最多</option>
-        </select>
-      </div>
-      <div class="subtle" style="font-size:11px;">点击任意会话行可立即跳转到「实时监控」查看每步缓存曲线（当前范围: ${esc(state.range)}，共 ${rows.length} 条）</div>
+    listContent = `
       <div class="table-wrap">
         <table>
           <thead>
@@ -659,6 +736,23 @@ function renderSessionsTab() {
           <tbody>${bodyHtml}</tbody>
         </table>
       </div>
+    `;
+  }
+
+  return `
+    <div class="card" style="display:flex;flex-direction:column;gap:9px;">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+        <input id="sess-search" type="search" class="input-ctrl" style="flex:1 1 140px;" placeholder="搜索标题 / ID / 项目..." value="${esc(state.searchQuery)}" />
+        <select id="sess-sort" class="select-ctrl" style="${isNarrow() ? 'width:100%;' : ''}">
+          <option value="recent" ${state.sortBy === 'recent' ? 'selected' : ''}>按最近活跃</option>
+          <option value="tokens" ${state.sortBy === 'tokens' ? 'selected' : ''}>按总输入最多</option>
+          <option value="lowHit" ${state.sortBy === 'lowHit' ? 'selected' : ''}>按命中率最低</option>
+          <option value="cost" ${state.sortBy === 'cost' ? 'selected' : ''}>按折算费用最高</option>
+          <option value="alerts" ${state.sortBy === 'alerts' ? 'selected' : ''}>按掉缓存告警最多</option>
+        </select>
+      </div>
+      <div class="subtle" style="font-size:11px;">点击任意会话跳转到「实时监控」（范围: ${esc(state.range)}，共 ${rows.length} 条）</div>
+      ${listContent}
     </div>
   `;
 }
@@ -666,7 +760,7 @@ function renderSessionsTab() {
 function renderSettingsTab() {
   const p = state.prefs;
   return `
-    <div style="display:flex;flex-direction:column;gap:10px;">
+    <div style="display:flex;flex-direction:column;gap:9px;">
       <div class="card">
         <div class="card-header">
           <span class="card-title">监控偏好设置（自动持久化）</span>
@@ -675,7 +769,7 @@ function renderSettingsTab() {
         <div class="setting-row">
           <div>
             <div style="font-weight:500;">自动刷新间隔</div>
-            <div class="muted" style="font-size:11px;">定时轮询本地日志增量，几乎零 CPU 占用</div>
+            <div class="muted" style="font-size:11px;">增量轮询本地日志，极低 CPU 占用</div>
           </div>
           <select id="pref-interval" class="select-ctrl">
             ${[
@@ -693,8 +787,8 @@ function renderSettingsTab() {
 
         <div class="setting-row">
           <div>
-            <div style="font-weight:500;">低缓存命中告警阈值</div>
-            <div class="muted" style="font-size:11px;">非首步且上轮上下文 ≥ 5K 时，低于此命中率即触发掉缓存告警</div>
+            <div style="font-weight:500;">低命中告警阈值</div>
+            <div class="muted" style="font-size:11px;">非首步且上轮 ≥ 5K 时低于此值告警</div>
           </div>
           <select id="pref-threshold" class="select-ctrl">
             ${[30, 40, 50, 60, 70, 80]
@@ -705,8 +799,8 @@ function renderSettingsTab() {
 
         <div class="setting-row">
           <div>
-            <div style="font-weight:500;">折算费用显示币种</div>
-            <div class="muted" style="font-size:11px;">按公开 API 参考单价折算，CNY 按汇率 ${p.cnyRate} 换算</div>
+            <div style="font-weight:500;">费用显示币种</div>
+            <div class="muted" style="font-size:11px;">CNY 按参考汇率 ${p.cnyRate} 换算</div>
           </div>
           <select id="pref-currency" class="select-ctrl">
             <option value="USD" ${p.currency === 'USD' ? 'selected' : ''}>美元 (USD $)</option>
@@ -717,28 +811,28 @@ function renderSettingsTab() {
 
       <div class="card">
         <div class="card-header">
-          <span class="card-title">折算单价参考说明（USD / 1M Tokens）</span>
+          <span class="card-title">折算单价参考（$/1M Tokens）</span>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>模型族</th>
-                <th class="num-col">新增输入</th>
-                <th class="num-col">缓存读取</th>
+                <th class="num-col">输入</th>
+                <th class="num-col">缓存</th>
                 <th class="num-col">输出</th>
               </tr>
             </thead>
             <tbody>
-              <tr><td>Gemini Flagship (Neon / Pro / 4)</td><td class="num-col">$2.50</td><td class="num-col">$0.25</td><td class="num-col">$15.00</td></tr>
-              <tr><td>Gemini Flash</td><td class="num-col">$0.50</td><td class="num-col">$0.05</td><td class="num-col">$3.00</td></tr>
-              <tr><td>Gemini Flash Lite</td><td class="num-col">$0.15</td><td class="num-col">$0.015</td><td class="num-col">$0.60</td></tr>
-              <tr><td>Claude Sonnet / Opus</td><td class="num-col">$3 / $15</td><td class="num-col">$0.3 / $1.5</td><td class="num-col">$15 / $75</td></tr>
+              <tr><td>Gemini Flagship</td><td class="num-col">$2.5</td><td class="num-col">$0.25</td><td class="num-col">$15</td></tr>
+              <tr><td>Gemini Flash</td><td class="num-col">$0.5</td><td class="num-col">$0.05</td><td class="num-col">$3</td></tr>
+              <tr><td>Flash Lite</td><td class="num-col">$0.15</td><td class="num-col">$0.015</td><td class="num-col">$0.6</td></tr>
+              <tr><td>Claude S / O</td><td class="num-col">$3/$15</td><td class="num-col">$0.3/$1.5</td><td class="num-col">$15/$75</td></tr>
             </tbody>
           </table>
         </div>
         <div class="subtle" style="font-size:11px;margin-top:8px;">
-          注：Antigravity 订阅计划按配额制计费，以上金额仅基于公开 API 单价折算，用于直观衡量缓存节省比例与模型开销差异。
+          注：Antigravity 订阅按配额计费，以上金额仅用于衡量缓存节省与模型开销对比。
         </div>
       </div>
     </div>
@@ -765,8 +859,11 @@ function render() {
     <div class="topbar">
       <div class="brand">
         <span class="live-dot ${isLive ? 'pulsing' : 'paused'}"></span>
-        <span class="brand-title">Token &amp; 缓存监控</span>
-        ${state.lastFetchedLocal ? `<span class="brand-meta mono">更新 ${state.lastFetchedLocal}</span>` : ''}
+        <span class="brand-title">
+          <span class="label-full">Token &amp; 缓存监控</span>
+          <span class="label-short">Token 监控</span>
+        </span>
+        ${state.lastFetchedLocal ? `<span class="brand-meta mono">${state.lastFetchedLocal}</span>` : ''}
       </div>
       <div class="controls">
         <select id="top-interval" class="select-ctrl" title="自动刷新间隔">
@@ -788,10 +885,18 @@ function render() {
     ${state.lastError ? `<div class="alert-box"><span class="color-bad">!</span><span>${esc(state.lastError)}</span></div>` : ''}
 
     <div class="tabs">
-      <button class="tab-btn ${state.activeTab === 'live' ? 'active' : ''}" data-tab="live">实时监控</button>
-      <button class="tab-btn ${state.activeTab === 'overview' ? 'active' : ''}" data-tab="overview">全局总览</button>
-      <button class="tab-btn ${state.activeTab === 'sessions' ? 'active' : ''}" data-tab="sessions">会话列表</button>
-      <button class="tab-btn ${state.activeTab === 'settings' ? 'active' : ''}" data-tab="settings">设置</button>
+      <button class="tab-btn ${state.activeTab === 'live' ? 'active' : ''}" data-tab="live">
+        <span class="label-full">实时监控</span><span class="label-short">实时</span>
+      </button>
+      <button class="tab-btn ${state.activeTab === 'overview' ? 'active' : ''}" data-tab="overview">
+        <span class="label-full">全局总览</span><span class="label-short">总览</span>
+      </button>
+      <button class="tab-btn ${state.activeTab === 'sessions' ? 'active' : ''}" data-tab="sessions">
+        <span class="label-full">会话列表</span><span class="label-short">会话</span>
+      </button>
+      <button class="tab-btn ${state.activeTab === 'settings' ? 'active' : ''}" data-tab="settings">
+        <span class="label-full">设置</span><span class="label-short">设置</span>
+      </button>
     </div>
 
     <div id="tab-body">${tabContent}</div>
@@ -826,24 +931,26 @@ function bindEvents() {
   if (liveSelect) {
     liveSelect.addEventListener('change', (e) => {
       state.selectedSessionId = e.target.value;
+      state.pinnedStepIdx = null;
       refreshData();
     });
   }
 
-  const shownSteps = (state.data?.selectedSession?.steps || []).slice(-28);
+  const shownSteps = getShownSteps(state.data?.selectedSession?.steps);
   document.querySelectorAll('.step-bar-group').forEach((g) => {
+    const idx = Number(g.dataset.stepIdx);
     g.addEventListener('mouseenter', () => {
-      const idx = Number(g.dataset.stepIdx);
-      const st = shownSteps[idx];
       const el = document.getElementById('live-chart-hover');
-      if (st && el) {
-        const extra = st.coldAlert ? ` · ⚠${st.coldReason}` : '';
-        el.textContent = `#${st.stepIndex}: ${st.hitRate.toFixed(1)}% (缓 ${fmtTokens(st.cacheReadTokens)} / 新 ${fmtTokens(st.inputTokens)})${extra}`;
-      }
+      if (el && shownSteps[idx]) el.textContent = formatStepReadout(shownSteps[idx]);
     });
     g.addEventListener('mouseleave', () => {
       const el = document.getElementById('live-chart-hover');
-      if (el) el.textContent = '悬停柱条查看详情';
+      const pinned = state.pinnedStepIdx !== null ? shownSteps[state.pinnedStepIdx] : null;
+      if (el) el.textContent = formatStepReadout(pinned);
+    });
+    g.addEventListener('click', () => {
+      state.pinnedStepIdx = state.pinnedStepIdx === idx ? null : idx;
+      render();
     });
   });
 
@@ -851,25 +958,26 @@ function bindEvents() {
   document.querySelectorAll('.pill[data-range]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.range = btn.dataset.range;
+      state.pinnedSeriesIdx = null;
       refreshData();
     });
   });
 
-  const series = state.data?.series || [];
+  const shownSeries = getShownSeries(state.data?.series);
   document.querySelectorAll('.series-bar-group').forEach((g) => {
+    const idx = Number(g.dataset.seriesIdx);
     g.addEventListener('mouseenter', () => {
-      const idx = Number(g.dataset.seriesIdx);
-      const item = series[idx];
       const el = document.getElementById('overview-chart-hover');
-      if (item && el) {
-        const tot = item.freshInput + item.cacheRead;
-        const rate = tot > 0 ? ((item.cacheRead / tot) * 100).toFixed(1) : '0.0';
-        el.textContent = `${item.label}: 命中 ${rate}% · 缓 ${fmtTokens(item.cacheRead)} / 新 ${fmtTokens(item.freshInput)} / 出 ${fmtTokens(item.output)}`;
-      }
+      if (el && shownSeries[idx]) el.textContent = formatSeriesReadout(shownSeries[idx]);
     });
     g.addEventListener('mouseleave', () => {
       const el = document.getElementById('overview-chart-hover');
-      if (el) el.textContent = '悬停柱条查看详情';
+      const pinned = state.pinnedSeriesIdx !== null ? shownSeries[state.pinnedSeriesIdx] : null;
+      if (el) el.textContent = formatSeriesReadout(pinned);
+    });
+    g.addEventListener('click', () => {
+      state.pinnedSeriesIdx = state.pinnedSeriesIdx === idx ? null : idx;
+      render();
     });
   });
 
@@ -895,9 +1003,10 @@ function bindEvents() {
     });
   }
 
-  document.querySelectorAll('.session-row').forEach((tr) => {
-    tr.addEventListener('click', () => {
-      state.selectedSessionId = tr.dataset.sessionId;
+  document.querySelectorAll('.session-row').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.selectedSessionId = el.dataset.sessionId;
+      state.pinnedStepIdx = null;
       state.activeTab = 'live';
       state.userPickedTab = true;
       refreshData();
@@ -927,6 +1036,23 @@ function bindEvents() {
   }
 }
 
+// Re-render smoothly when user resizes the side pane divider across breakpoints
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const w = window.innerWidth || 360;
+    const prevNarrow = state.viewportWidth < 420;
+    const prevCard = state.viewportWidth < 540;
+    state.viewportWidth = w;
+    if (state.data && (prevNarrow !== (w < 420) || prevCard !== (w < 540))) {
+      state.pinnedStepIdx = null;
+      state.pinnedSeriesIdx = null;
+      render();
+    }
+  }, 120);
+});
+
 // ---------- MCP Apps SDK Bootstrap ----------
 
 function applyThemeContext(ctx) {
@@ -955,9 +1081,9 @@ app.onhostcontextchanged = (ctx) => {
 async function init() {
   await app.connect();
   state.connected = true;
+  state.viewportWidth = window.innerWidth || 360;
   applyThemeContext(app.getHostContext());
 
-  // Fallback fetch if host opens view without immediately delivering toolresult
   setTimeout(() => {
     if (!state.data) {
       refreshData();
