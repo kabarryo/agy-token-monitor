@@ -1,0 +1,84 @@
+# agy-token-monitor
+
+**Antigravity Token & 缓存监控插件** —— 专为 Google Antigravity 桌面版（macOS / Linux）打造的本地 MCP App 插件，实时展示每个会话与跨会话的 **Token 消耗量**、**Prompt 缓存命中率**、**闲置掉缓存告警** 及 **参考费用折算**。
+
+## 功能特性
+
+- **双界面入口，自适应深浅主题**
+  - **右侧辅助面板（`aux_pane`）**：在对话右侧 `+` 菜单打开，可一边对话一边实时查看当前会话缓存命中率与每步波动曲线。
+  - **左侧导航全页仪表盘（`global`）**：独立全页视图，查看今日 / 近 7 天 / 近 30 天 / 全部汇总趋势、按模型与项目分组统计、历史会话明细搜索与排序。
+- **核心与扩展指标**
+  - **Token 细分**：新增输入（`input_tokens`）、缓存读取（`cache_read_tokens`）、总输入、输出（`output_tokens`）。
+  - **实时缓存命中率**：单步命中率 + 会话累计命中率 + 时间范围平均命中率。
+  - **掉缓存 / 低命中告警**：非首步且上轮上下文 ≥ 5K 时，低于设定阈值（默认 `50%`，可调 `30%–80%`）自动标记原因（如闲置超时导致缓存过期、缓存完全失效或大块新增输入）。
+  - **折算费用估算 & 缓存节省**：基于公开 API 参考单价折算消耗金额及缓存省下的费用，支持 **USD / CNY** 切换。
+  - **多维度分组**：支持按模型、按项目/工作区分组汇总。
+- **可调自动刷新 & 零上下文污染**
+  - 顶部栏与设置页随时切换刷新频率（**手动 / 2s / 3s / 5s / 10s / 30s**），偏好持久化到 Antigravity 分配的 `${PLUGIN_DATA}/prefs.json`。
+  - 轮询刷新工具声明为 `visibility: ["app"]`，仅供前端面板内部调用，不会占用模型的对话上下文。
+- **纯本地、零云端上传**
+  - 仅在本地只读解析 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`，并按文件 `mtime + size` 做增量缓存。
+
+## 快速安装（无需构建）
+
+仓库已包含编译好的单文件产物（`dist/server.cjs` 与 `dist/app.html`），只需本机已安装 Node.js（≥ 18），执行一条命令即可安装：
+
+```bash
+git clone https://github.com/kabarryo/agy-token-monitor.git ~/.gemini/config/plugins/token-monitor
+```
+
+Antigravity 会自动发现 `~/.gemini/config/plugins/` 下的插件，**无需重启 App**：
+1. **右侧常驻面板**：点击对话右侧辅助面板顶部的 **`+`** → **Token 监控**
+2. **左侧全页仪表盘**：在左侧边栏点击 **Token 监控**
+
+### 更新插件
+
+```bash
+cd ~/.gemini/config/plugins/token-monitor && git pull
+```
+更新后在 Antigravity 的 **MCP Servers** 设置中重启 `token-monitor_monitor`（或重新开关插件）即可生效。
+
+### 卸载插件
+
+```bash
+rm -rf ~/.gemini/config/plugins/token-monitor
+```
+
+## 从源码开发与构建
+
+```bash
+git clone https://github.com/kabarryo/agy-token-monitor.git
+cd agy-token-monitor
+npm install
+npm run build
+```
+
+构建脚本 [`scripts/build.mjs`](scripts/build.mjs) 会自动生成：
+- `dist/server.cjs`：打包后的独立 Node MCP Server（运行时零 `node_modules` 依赖）
+- `dist/app.html`：内联 `@modelcontextprotocol/ext-apps` SDK 与样式的单文件 MCP App 前端
+
+## 目录结构
+
+```text
+agy-token-monitor/
+├── plugin.json           # Antigravity 插件清单
+├── mcp_config.json       # MCP Server 启动配置
+├── assets/logo.svg       # 插件图标
+├── bin/start-server.sh   # 兼容 macOS GUI 最小 PATH 的启动脚本
+├── dist/
+│   ├── server.cjs        # 打包后的独立 MCP Server
+│   └── app.html          # 自包含 MCP App HTML
+├── src/
+│   ├── dataEngine.mjs    # transcript.jsonl 增量解析与指标聚合引擎
+│   ├── server.mjs        # MCP Server 工具与 ui:// 资源注册
+│   └── ui/               # 前端样式、模板与交互逻辑
+└── scripts/build.mjs     # esbuild 构建脚本
+```
+
+## 说明
+
+- 费用估算采用主流公开 API 参考单价（USD / 1M Tokens），用于直观量化缓存节省效果与模型开销对比；Antigravity 订阅套餐以平台实际配额为准。
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,231 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { buildDashboardSnapshot } from './dataEngine.mjs';
+
+const APP_URI = 'ui://token-monitor/app.html';
+const DEFAULT_PREFS = {
+  refreshIntervalSec: 3,
+  lowHitThreshold: 50,
+  currency: 'USD',
+  cnyRate: 7.2,
+};
+
+function parseArgs(argv) {
+  const opts = { dataDir: '', htmlPath: '' };
+  for (const arg of argv) {
+    if (arg.startsWith('--data_dir=')) opts.dataDir = arg.slice('--data_dir='.length);
+    if (arg.startsWith('--html_path=')) opts.htmlPath = arg.slice('--html_path='.length);
+  }
+  return opts;
+}
+
+const CLI_OPTS = parseArgs(process.argv.slice(2));
+const DATA_DIR = CLI_OPTS.dataDir || process.env.TOKEN_MONITOR_DATA_DIR || path.join(process.cwd(), '.data');
+const HTML_PATH =
+  CLI_OPTS.htmlPath ||
+  process.env.TOKEN_MONITOR_APP_HTML ||
+  path.join(__dirname, 'app.html');
+
+function prefsFilePath() {
+  return path.join(DATA_DIR, 'prefs.json');
+}
+
+function loadPrefs() {
+  try {
+    const raw = fs.readFileSync(prefsFilePath(), 'utf-8');
+    const parsed = JSON.parse(raw);
+    return {
+      refreshIntervalSec: Number.isFinite(parsed.refreshIntervalSec) ? parsed.refreshIntervalSec : DEFAULT_PREFS.refreshIntervalSec,
+      lowHitThreshold: Number.isFinite(parsed.lowHitThreshold) ? parsed.lowHitThreshold : DEFAULT_PREFS.lowHitThreshold,
+      currency: parsed.currency === 'CNY' ? 'CNY' : 'USD',
+      cnyRate: Number.isFinite(parsed.cnyRate) && parsed.cnyRate > 0 ? parsed.cnyRate : DEFAULT_PREFS.cnyRate,
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+function savePrefs(partial) {
+  const current = loadPrefs();
+  const next = {
+    refreshIntervalSec:
+      partial.refreshIntervalSec !== undefined
+        ? Math.max(0, Math.min(300, Math.round(Number(partial.refreshIntervalSec))))
+        : current.refreshIntervalSec,
+    lowHitThreshold:
+      partial.lowHitThreshold !== undefined
+        ? Math.max(10, Math.min(95, Math.round(Number(partial.lowHitThreshold))))
+        : current.lowHitThreshold,
+    currency: partial.currency === 'CNY' || partial.currency === 'USD' ? partial.currency : current.currency,
+    cnyRate:
+      partial.cnyRate !== undefined && Number(partial.cnyRate) > 0
+        ? Number(partial.cnyRate)
+        : current.cnyRate,
+  };
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(prefsFilePath(), JSON.stringify(next, null, 2), 'utf-8');
+  } catch {
+    // Non-fatal if data dir is read-only
+  }
+  return next;
+}
+
+function formatSummaryText(snap) {
+  const s = snap.summary;
+  const sel = snap.selectedSession;
+  const lines = [
+    `Antigravity Token & 缓存监控 (${snap.range}):`,
+    `- 范围内汇总: 总输入 ${s.totalInput.toLocaleString()} (缓存读取 ${s.totalCacheRead.toLocaleString()}, 新增 ${s.totalFreshInput.toLocaleString()}), 输出 ${s.totalOutput.toLocaleString()}, 平均缓存命中率 ${s.avgHitRate}%, 折算费用约 $${s.estimatedCostUsd.toFixed(2)} (缓存节省约 $${s.savedCostUsd.toFixed(2)}), 掉缓存告警 ${s.coldAlertCount} 次`,
+  ];
+  if (sel) {
+    lines.push(
+      `- 最新活跃会话 [${sel.shortId}] (${sel.title}): ${sel.stepCount} 步, 缓存命中率 ${sel.hitRate}%, 最近一步 ${sel.lastStepHitRate}%, 总输入 ${sel.totalInput.toLocaleString()}, 输出 ${sel.output.toLocaleString()}`
+    );
+  }
+  return lines.join('\n');
+}
+
+const server = new McpServer({
+  name: 'token-monitor',
+  version: '0.1.0',
+});
+
+// 1. Register MCP App UI HTML resource
+server.registerResource(
+  'token-monitor-app',
+  APP_URI,
+  {
+    title: 'Antigravity Token & Cache Monitor UI',
+    description: 'Interactive real-time Token usage and prompt cache hit rate dashboard for Antigravity.',
+    mimeType: 'text/html;profile=mcp-app',
+    _meta: {
+      ui: {
+        prefersBorder: false,
+      },
+    },
+  },
+  async () => {
+    const html = fs.readFileSync(HTML_PATH, 'utf-8');
+    return {
+      contents: [
+        {
+          uri: APP_URI,
+          mimeType: 'text/html;profile=mcp-app',
+          text: html,
+        },
+      ],
+    };
+  }
+);
+
+// 2. Main entrypoint tool (aux_pane + global + inline)
+server.registerTool(
+  'open_token_monitor',
+  {
+    title: 'Token 监控',
+    description: '打开 Antigravity Token 消耗与缓存命中率实时监控面板，支持右侧常驻与全页仪表盘。',
+    inputSchema: {
+      range: z.enum(['today', '7d', '30d', 'all']).optional().describe('统计时间范围，默认 7d'),
+      sessionId: z.string().optional().describe('指定要查看的会话 ID，留空则显示最新活跃会话'),
+    },
+    _meta: {
+      ui: {
+        resourceUri: APP_URI,
+      },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'aux_pane', title: 'Token 监控' },
+          { type: 'global', title: 'Token 监控' },
+        ],
+      },
+    },
+  },
+  async (args = {}) => {
+    const prefs = loadPrefs();
+    const range = args?.range || '7d';
+    const snapshot = await buildDashboardSnapshot({
+      range,
+      sessionId: args?.sessionId || '',
+      lowHitThreshold: prefs.lowHitThreshold,
+      prefs,
+    });
+    return {
+      content: [{ type: 'text', text: formatSummaryText(snapshot) }],
+      structuredContent: snapshot,
+    };
+  }
+);
+
+// 3. App-only polling & query tool (hidden from model context)
+server.registerTool(
+  'get_dashboard_data',
+  {
+    title: 'Refresh Token Monitor Data',
+    description: 'App-only tool to fetch live token consumption and cache hit rate metrics.',
+    inputSchema: {
+      range: z.enum(['today', '7d', '30d', 'all']).optional(),
+      sessionId: z.string().optional(),
+      lowHitThreshold: z.number().optional(),
+    },
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
+  async (args = {}) => {
+    const prefs = loadPrefs();
+    const threshold = args?.lowHitThreshold ?? prefs.lowHitThreshold;
+    const snapshot = await buildDashboardSnapshot({
+      range: args?.range || '7d',
+      sessionId: args?.sessionId || '',
+      lowHitThreshold: threshold,
+      prefs,
+    });
+    return {
+      content: [{ type: 'text', text: 'ok' }],
+      structuredContent: snapshot,
+    };
+  }
+);
+
+// 4. App-only preference persistence tool
+server.registerTool(
+  'save_preferences',
+  {
+    title: 'Save Token Monitor Preferences',
+    description: 'App-only tool to persist refresh interval, alert threshold, and currency settings.',
+    inputSchema: {
+      refreshIntervalSec: z.number().min(0).max(300).optional(),
+      lowHitThreshold: z.number().min(10).max(95).optional(),
+      currency: z.enum(['USD', 'CNY']).optional(),
+      cnyRate: z.number().positive().optional(),
+    },
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
+  async (args = {}) => {
+    const saved = savePrefs(args || {});
+    return {
+      content: [{ type: 'text', text: JSON.stringify(saved) }],
+      structuredContent: { prefs: saved },
+    };
+  }
+);
+
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error('[token-monitor] fatal error:', err);
+  process.exit(1);
+});

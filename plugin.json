@@ -1,0 +1,18 @@
+{
+  "name": "token-monitor",
+  "displayName": "Token & 缓存监控",
+  "version": "0.1.0",
+  "description": "实时监控 Antigravity 的 Token 消耗量、Prompt 缓存命中率、闲置掉缓存告警与参考费用折算，提供右侧边栏常驻面板和左侧全页分析仪表盘。",
+  "author": {
+    "name": "kabarryo",
+    "url": "https://github.com/kabarryo"
+  },
+  "homepage": "https://github.com/kabarryo/agy-token-monitor",
+  "repository": "https://github.com/kabarryo/agy-token-monitor",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Token 监控面板查看当前会话的缓存命中率",
+    "统计我最近 7 天的 Token 消耗、缓存节省与掉缓存次数",
+    "分析哪些会话缓存命中率偏低并帮我定位原因"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "agy-token-monitor",
+  "version": "0.1.0",
+  "description": "Real-time Token usage and prompt cache hit rate monitor plugin (MCP App) for Google Antigravity Desktop App.",
+  "license": "MIT",
+  "author": "kabarryo",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kabarryo/agy-token-monitor.git"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
