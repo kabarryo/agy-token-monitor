@@ -151,6 +151,21 @@ select, input[type="text"], input[type="search"], button {
   min-width: 58px;
 }
 
+.btn-compact {
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.btn-refresh-pricing {
+  flex-shrink: 0;
+  min-width: 74px;
+}
+
+.btn-refresh-pricing:hover {
+  background: var(--color-background-tertiary, rgba(255,255,255,0.06));
+}
+
 .session-picker-row {
   display: flex;
   align-items: stretch;
@@ -741,6 +756,48 @@ tr.clickable:hover td { background: var(--color-background-primary, #141518); }
   border-bottom: none;
 }
 
+/* Pricing reference table */
+.pricing-table th,
+.pricing-table td {
+  padding: 6px 5px;
+}
+
+.pricing-model-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.pricing-used-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-text-success, #34d399);
+  flex-shrink: 0;
+}
+
+.pricing-note-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-secondary, rgba(255,255,255,0.08));
+  background: var(--color-background-primary, #141518);
+  line-height: 1.5;
+}
+
+.pricing-meta {
+  font-size: 11px;
+  margin-top: 8px;
+  word-break: break-word;
+}
+
+.pricing-notice {
+  font-size: 11px;
+  margin-top: 4px;
+  word-break: break-word;
+}
+
 .empty-state {
   text-align: center;
   padding: 24px 12px;
@@ -819,6 +876,16 @@ tr.clickable:hover td { background: var(--color-background-primary, #141518); }
   }
 
   .step-model-tag {
+    display: none;
+  }
+
+  .pricing-table th,
+  .pricing-table td {
+    padding: 5px 3px;
+    font-size: 11px;
+  }
+
+  .pricing-note-tag {
     display: none;
   }
 }

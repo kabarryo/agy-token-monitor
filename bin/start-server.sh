@@ -22,4 +22,5 @@ if [ -z "${NODE_BIN}" ]; then
   exit 1
 fi
 
+export NODE_USE_ENV_PROXY=1
 exec "${NODE_BIN}" "${PLUGIN_ROOT}/dist/server.cjs" "$@"

@@ -4,13 +4,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { buildDashboardSnapshot, prewarmCache } from './dataEngine.mjs';
+import { initPricingCache, refreshPricingFromOfficial } from './pricingEngine.mjs';
+import { ensureTodayFxRate, getFxSnapshot, initFxCache } from './fxEngine.mjs';
 
 const APP_URI = 'ui://token-monitor/app.html';
 const DEFAULT_PREFS = {
   refreshIntervalSec: 3,
   lowHitThreshold: 50,
   currency: 'USD',
-  cnyRate: 7.2,
+  cnyRate: 6.7,
   stepWindow: 24,
 };
 
@@ -35,6 +37,7 @@ function prefsFilePath() {
 }
 
 function loadPrefs() {
+  const liveRate = getFxSnapshot().rate;
   try {
     const raw = fs.readFileSync(prefsFilePath(), 'utf-8');
     const parsed = JSON.parse(raw);
@@ -42,11 +45,11 @@ function loadPrefs() {
       refreshIntervalSec: Number.isFinite(parsed.refreshIntervalSec) ? parsed.refreshIntervalSec : DEFAULT_PREFS.refreshIntervalSec,
       lowHitThreshold: Number.isFinite(parsed.lowHitThreshold) ? parsed.lowHitThreshold : DEFAULT_PREFS.lowHitThreshold,
       currency: parsed.currency === 'CNY' ? 'CNY' : 'USD',
-      cnyRate: Number.isFinite(parsed.cnyRate) && parsed.cnyRate > 0 ? parsed.cnyRate : DEFAULT_PREFS.cnyRate,
+      cnyRate: liveRate,
       stepWindow: [0, 12, 24, 48, 96].includes(Number(parsed.stepWindow)) ? Number(parsed.stepWindow) : DEFAULT_PREFS.stepWindow,
     };
   } catch {
-    return { ...DEFAULT_PREFS };
+    return { ...DEFAULT_PREFS, cnyRate: liveRate };
   }
 }
 
@@ -103,7 +106,7 @@ function formatSummaryText(snap) {
 
 const server = new McpServer({
   name: 'token-monitor',
-  version: '0.2.2',
+  version: '0.2.3',
 });
 
 let cachedHtml = { mtimeMs: 0, text: '' };
@@ -121,6 +124,10 @@ function readAppHtmlCached() {
     return fs.readFileSync(HTML_PATH, 'utf-8');
   }
 }
+
+// Load cached official pricing & bank FX rate immediately (fast, small JSON)
+initPricingCache(DATA_DIR);
+initFxCache(DATA_DIR);
 
 // 1. Register MCP App UI HTML resource
 server.registerResource(
@@ -256,6 +263,55 @@ server.registerTool(
     return {
       content: [{ type: 'text', text: JSON.stringify(saved) }],
       structuredContent: { prefs: saved },
+    };
+  }
+);
+
+// 5. App-only live official pricing refresh tool
+server.registerTool(
+  'refresh_pricing',
+  {
+    title: 'Refresh Official Model Pricing',
+    description: 'App-only tool to fetch latest official API model pricing from Google/Anthropic docs and recompute costs.',
+    inputSchema: {
+      range: z.enum(['today', '7d', '30d', 'all']).optional(),
+      sessionId: z.string().optional(),
+      lowHitThreshold: z.number().optional(),
+    },
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
+  async (args = {}, extra = {}) => {
+    const [refreshResult, fxResult] = await Promise.all([
+      refreshPricingFromOfficial(),
+      ensureTodayFxRate(),
+    ]);
+    const prefs = loadPrefs();
+    const threshold = args?.lowHitThreshold ?? prefs.lowHitThreshold;
+    const snapshot = await buildDashboardSnapshot({
+      range: args?.range || '7d',
+      sessionId: args?.sessionId || '',
+      currentConversationId: extractCurrentConversationId(extra),
+      lowHitThreshold: threshold,
+      prefs,
+    });
+    return {
+      content: [
+        {
+          type: 'text',
+          text: refreshResult.ok
+            ? `Refreshed ${refreshResult.updatedCount} models from ${refreshResult.sources.join(', ')}`
+            : `Pricing refresh failed: ${refreshResult.error}`,
+        },
+      ],
+      structuredContent: {
+        pricingRefresh: refreshResult,
+        fxRefresh: fxResult,
+        snapshot,
+      },
     };
   }
 );

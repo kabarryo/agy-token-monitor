@@ -1,39 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import {
+  calcStepCostUsd,
+  getModelPricing,
+  getPricingCatalogSnapshot,
+  initPricingCache,
+} from './pricingEngine.mjs';
+import {
+  ensureTodayFxRateInBackground,
+  getFxSnapshot,
+  initFxCache,
+} from './fxEngine.mjs';
 
 const DEFAULT_BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
 
-// Public API reference rates (USD per 1M tokens) — for cost estimation only
-const PRICING_RULES = [
-  { match: /flash[-_]?lite/i, input: 0.15, cacheRead: 0.015, output: 0.60, label: 'Flash Lite Ref' },
-  { match: /flash/i, input: 0.50, cacheRead: 0.05, output: 3.00, label: 'Flash Ref' },
-  { match: /neon|argon|carbon|hydrogen|gemini.*pro|gemini-4|gemini-3/i, input: 2.50, cacheRead: 0.25, output: 15.00, label: 'Gemini Flagship Ref' },
-  { match: /opus/i, input: 15.00, cacheRead: 1.50, output: 75.00, label: 'Claude Opus Ref' },
-  { match: /sonnet/i, input: 3.00, cacheRead: 0.30, output: 15.00, label: 'Claude Sonnet Ref' },
-  { match: /haiku/i, input: 0.80, cacheRead: 0.08, output: 4.00, label: 'Claude Haiku Ref' },
-  { match: /gpt|o3|o4/i, input: 2.50, cacheRead: 0.625, output: 10.00, label: 'OpenAI Ref' },
-];
-
-const DEFAULT_PRICING = { input: 2.00, cacheRead: 0.20, output: 12.00, label: 'Default Ref' };
-
-export function getModelPricing(modelName = '') {
-  for (const rule of PRICING_RULES) {
-    if (rule.match.test(modelName)) return rule;
-  }
-  return DEFAULT_PRICING;
-}
-
-function calcCostUsd(model, freshInput, cacheRead, output) {
-  const p = getModelPricing(model);
-  const actual = (freshInput * p.input + cacheRead * p.cacheRead + output * p.output) / 1_000_000;
-  const withoutCache = ((freshInput + cacheRead) * p.input + output * p.output) / 1_000_000;
-  return {
-    actual,
-    withoutCache,
-    saved: Math.max(0, withoutCache - actual),
-  };
-}
+export { getModelPricing };
 
 function formatGap(sec) {
   if (sec >= 3600) return `${(sec / 3600).toFixed(1)}h`;
@@ -298,7 +280,7 @@ function enrichSteps(rawSteps, lowHitThreshold) {
       }
     }
 
-    const cost = calcCostUsd(st.model, st.inputTokens, st.cacheReadTokens, st.outputTokens);
+    const cost = calcStepCostUsd(st.model, st.inputTokens, st.cacheReadTokens, st.outputTokens);
 
     prevTsMs = st.tsMs;
     prevTotalIn = totalInput;
@@ -435,8 +417,11 @@ export function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAUL
 }
 
 export function prewarmCache({ dataDir, brainDir } = {}) {
+  initPricingCache(dataDir);
+  initFxCache(dataDir);
   initDiskIndex(dataDir);
   refreshConversationMetaInBackground();
+  ensureTodayFxRateInBackground();
   try {
     scanAllSessions({ brainDir });
   } catch {
@@ -670,11 +655,25 @@ export function buildDashboardSnapshot({
     coldAlertCount: s.coldAlertCount,
   }));
 
+  const observedModels = new Set();
+  for (const sess of allSessions) {
+    if (sess.primaryModel && sess.primaryModel !== 'unknown') observedModels.add(sess.primaryModel);
+    for (const st of sess.steps) {
+      if (st.model && st.model !== 'unknown') observedModels.add(st.model);
+    }
+  }
+  const pricing = getPricingCatalogSnapshot([...observedModels]);
+  ensureTodayFxRateInBackground();
+  const fx = getFxSnapshot();
+  const effectivePrefs = { ...prefs, cnyRate: fx.rate };
+
   return {
     generatedAt: new Date().toISOString(),
     range,
     lowHitThreshold,
-    prefs,
+    prefs: effectivePrefs,
+    pricing,
+    fx,
     currentConversationId: currentCid,
     currentConversationEmpty,
     followMode: explicitId ? 'manual' : currentCid ? 'current' : 'latest',

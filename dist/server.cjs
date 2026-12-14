@@ -3257,8 +3257,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path3) {
-      let input = path3;
+    function removeDotSegments(path5) {
+      let input = path5;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3332,11 +3332,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path3) {
-      if (path3 === "" || path3[0] === "/") {
-        return removeDotSegments(path3);
+    function removeDotSegmentsRelative(path5) {
+      if (path5 === "" || path5[0] === "/") {
+        return removeDotSegments(path5);
       }
-      const segments = path3.split("/");
+      const segments = path5.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3699,8 +3699,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path3 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path3 && path3 !== "/" ? path3 : void 0;
+        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7237,12 +7237,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs3, exportName) {
+    function addFormats(ajv, list, fs5, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs3[f]);
+        ajv.addFormat(f, fs5[f]);
     }
     module2.exports = exports2 = formatsPlugin;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -7251,8 +7251,8 @@ var require_dist = __commonJS({
 });
 
 // src/server.mjs
-var import_node_fs2 = __toESM(require("node:fs"), 1);
-var import_node_path2 = __toESM(require("node:path"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
 
 // node_modules/zod/v3/external.js
 var external_exports = {};
@@ -7732,8 +7732,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path3, errorMaps, issueData } = params;
-  const fullPath = [...path3, ...issueData.path || []];
+  const { data, path: path5, errorMaps, issueData } = params;
+  const fullPath = [...path5, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7849,11 +7849,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path3, key) {
+  constructor(parent, value, path5, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path3;
+    this._path = path5;
     this._key = key;
   }
   get path() {
@@ -11491,10 +11491,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path3) {
-  if (!path3)
+function getElementAtPath(obj, path5) {
+  if (!path5)
     return obj;
-  return path3.reduce((acc, key) => acc?.[key], obj);
+  return path5.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -11814,11 +11814,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path3, issues) {
+function prefixIssues(path5, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path3);
+    iss.path.unshift(path5);
     return iss;
   });
 }
@@ -15231,11 +15231,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path3) {
-  if (path3.length === 0) {
+function getDotPath(path5) {
+  if (path5.length === 0) {
     return "object root";
   }
-  return path3.reduce((acc, seg, index) => {
+  return path5.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -21564,36 +21564,1055 @@ var StdioServerTransport = class {
 };
 
 // src/dataEngine.mjs
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_os = __toESM(require("node:os"), 1);
+
+// src/pricingEngine.mjs
 var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
-var import_node_os = __toESM(require("node:os"), 1);
-var DEFAULT_BRAIN_DIR = import_node_path.default.join(import_node_os.default.homedir(), ".gemini", "antigravity", "brain");
-var PRICING_RULES = [
-  { match: /flash[-_]?lite/i, input: 0.15, cacheRead: 0.015, output: 0.6, label: "Flash Lite Ref" },
-  { match: /flash/i, input: 0.5, cacheRead: 0.05, output: 3, label: "Flash Ref" },
-  { match: /neon|argon|carbon|hydrogen|gemini.*pro|gemini-4|gemini-3/i, input: 2.5, cacheRead: 0.25, output: 15, label: "Gemini Flagship Ref" },
-  { match: /opus/i, input: 15, cacheRead: 1.5, output: 75, label: "Claude Opus Ref" },
-  { match: /sonnet/i, input: 3, cacheRead: 0.3, output: 15, label: "Claude Sonnet Ref" },
-  { match: /haiku/i, input: 0.8, cacheRead: 0.08, output: 4, label: "Claude Haiku Ref" },
-  { match: /gpt|o3|o4/i, input: 2.5, cacheRead: 0.625, output: 10, label: "OpenAI Ref" }
-];
-var DEFAULT_PRICING = { input: 2, cacheRead: 0.2, output: 12, label: "Default Ref" };
-function getModelPricing(modelName = "") {
-  for (const rule of PRICING_RULES) {
-    if (rule.match.test(modelName)) return rule;
+var BASELINE_DATE = "2026-12-14";
+var GOOGLE_PRICING_URL = "https://ai.google.dev/gemini-api/docs/pricing.md.txt";
+var ANTHROPIC_PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing.md";
+var OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+var MODEL_DEFINITIONS = [
+  // --- Current Antigravity 2.40.0 models (shown in Settings pricing reference table) ---
+  {
+    id: "gemini-4-carbon",
+    name: "Gemini 4 Carbon",
+    shortNote: "\u542B Argon",
+    provider: "google",
+    inAntigravity: true,
+    googleHeadingIds: ["gemini-4-carbon", "gemini-4-argon"],
+    openRouterId: "google/gemini-4-carbon",
+    patterns: [/gemini[-_]?4[-_]?(?:carbon|argon)/i],
+    input: 4,
+    cacheRead: 0.2,
+    output: 20
+  },
+  {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: true,
+    googleHeadingIds: ["gemini-4-neon"],
+    openRouterId: "google/gemini-4-neon",
+    patterns: [/gemini[-_]?4[-_]?neon/i],
+    input: 3,
+    cacheRead: 0.15,
+    output: 15
+  },
+  {
+    id: "gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: true,
+    googleHeadingIds: ["gemini-4-hydrogen"],
+    openRouterId: "google/gemini-4-hydrogen",
+    patterns: [/gemini[-_]?4[-_]?hydrogen/i],
+    input: 1.5,
+    cacheRead: 0.075,
+    output: 7.5
+  },
+  {
+    id: "gemini-3.8-flash",
+    name: "Gemini 3.8 / 3.6 Flash",
+    shortNote: "\u542B 3.7",
+    provider: "google",
+    inAntigravity: true,
+    googleHeadingIds: ["gemini-3.8-flash", "gemini-3.6-flash"],
+    openRouterId: "google/gemini-3.7-flash",
+    patterns: [/gemini[-_]?3[._-]?[678][-_]?flash(?!.*lite)/i],
+    input: 0.75,
+    cacheRead: 0.075,
+    output: 3.75,
+    scheduledChange: {
+      effectiveDate: "2027-01-01",
+      input: 1.5,
+      cacheRead: 0.15,
+      output: 7.5
+    }
+  },
+  {
+    id: "gemini-3.1-pro",
+    name: "Gemini 3.1 Pro",
+    shortNote: "\u2264200K",
+    provider: "google",
+    inAntigravity: true,
+    googleHeadingIds: ["gemini-3.1-pro-preview", "gemini-3.1-pro"],
+    openRouterId: "google/gemini-3.1-pro-preview",
+    patterns: [/gemini[-_]?3[._-]?1[-_]?pro/i],
+    input: 2,
+    cacheRead: 0.2,
+    output: 12,
+    longContext: {
+      threshold: 2e5,
+      input: 4,
+      cacheRead: 0.4,
+      output: 18
+    }
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    name: "Gemini 3.5 Flash-Lite",
+    shortNote: "\u5B50\u4EE3\u7406",
+    provider: "google",
+    inAntigravity: true,
+    googleHeadingIds: ["gemini-3.5-flash-lite"],
+    openRouterId: "google/gemini-3.5-flash-lite",
+    patterns: [/gemini[-_]?3[._-]?5[-_]?flash[-_]?lite/i],
+    input: 0.3,
+    cacheRead: 0.03,
+    output: 2.5
+  },
+  {
+    id: "claude-opus-5.5",
+    name: "Claude Opus 5.5",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: true,
+    anthropicNames: ["Claude Opus 5.5"],
+    openRouterId: "anthropic/claude-opus-5.5",
+    patterns: [/claude[-_]?opus[-_]?5[._-]5/i],
+    input: 4,
+    cacheRead: 0.2,
+    output: 20
+  },
+  {
+    id: "claude-sonnet-5.5",
+    name: "Claude Sonnet 5.5",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: true,
+    anthropicNames: ["Claude Sonnet 5.5"],
+    openRouterId: "anthropic/claude-sonnet-5.5",
+    patterns: [/claude[-_]?sonnet[-_]?5[._-]5/i],
+    input: 2,
+    cacheRead: 0.1,
+    output: 10
+  },
+  // --- Additional / legacy / partner models (accurately priced when seen in logs) ---
+  {
+    id: "claude-fable-5.2",
+    name: "Claude Fable 5.2",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: false,
+    anthropicNames: ["Claude Fable 5.2"],
+    openRouterId: "anthropic/claude-fable-5.2",
+    patterns: [/claude[-_]?fable[-_]?5[._-]2/i],
+    input: 8,
+    cacheRead: 0.2,
+    output: 40
+  },
+  {
+    id: "claude-haiku-5.5",
+    name: "Claude Haiku 5.5",
+    shortNote: "\u2264100K",
+    provider: "anthropic",
+    inAntigravity: false,
+    anthropicNames: ["Claude Haiku 5.5"],
+    openRouterId: "anthropic/claude-haiku-5.5",
+    patterns: [/claude[-_]?haiku[-_]?5[._-]5/i],
+    input: 0.1,
+    cacheRead: 0.01,
+    output: 0.5,
+    longContext: {
+      threshold: 1e5,
+      input: 0.5,
+      cacheRead: 0.05,
+      output: 2.5
+    }
+  },
+  {
+    id: "claude-opus-4.6",
+    name: "Claude Opus 4.5\u20135",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: false,
+    anthropicNames: ["Claude Opus 5", "Claude Opus 4.8", "Claude Opus 4.7", "Claude Opus 4.6", "Claude Opus 4.5"],
+    openRouterId: "anthropic/claude-opus-4.6",
+    patterns: [/claude[-_]?opus[-_]?(?:5(?!\d|[._-]5)|4[._-][5678])/i],
+    input: 5,
+    cacheRead: 0.5,
+    output: 25
+  },
+  {
+    id: "claude-sonnet-5",
+    name: "Claude Sonnet 5",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: false,
+    anthropicNames: ["Claude Sonnet 5"],
+    openRouterId: "anthropic/claude-sonnet-5",
+    patterns: [/claude[-_]?sonnet[-_]?5(?!\d|[._-]5)/i],
+    input: 2,
+    cacheRead: 0.2,
+    output: 10
+  },
+  {
+    id: "claude-sonnet-4.6",
+    name: "Claude Sonnet 4.5 / 4.6",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: false,
+    anthropicNames: ["Claude Sonnet 4.6", "Claude Sonnet 4.5"],
+    openRouterId: "anthropic/claude-sonnet-4.6",
+    patterns: [/claude[-_]?sonnet[-_]?4/i],
+    input: 3,
+    cacheRead: 0.3,
+    output: 15
+  },
+  {
+    id: "claude-haiku-4.5",
+    name: "Claude Haiku 4.5",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: false,
+    anthropicNames: ["Claude Haiku 4.5"],
+    openRouterId: "anthropic/claude-haiku-4.5",
+    patterns: [/claude[-_]?haiku[-_]?4/i],
+    input: 1,
+    cacheRead: 0.1,
+    output: 5
+  },
+  {
+    id: "claude-opus-4.1",
+    name: "Claude Opus 4 / 4.1",
+    shortNote: "",
+    provider: "anthropic",
+    inAntigravity: false,
+    anthropicNames: ["Claude Opus 4.1", "Claude Opus 4"],
+    openRouterId: "anthropic/claude-opus-4.1",
+    patterns: [/claude[-_]?opus[-_]?4(?:[._-][01])?(?!\d)/i],
+    input: 15,
+    cacheRead: 1.5,
+    output: 75
+  },
+  {
+    id: "gemini-3.5-flash",
+    name: "Gemini 3.5 Flash",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: false,
+    googleHeadingIds: ["gemini-3.5-flash"],
+    openRouterId: "google/gemini-3.5-flash",
+    patterns: [/gemini[-_]?3[._-]?5[-_]?flash(?!.*lite)/i],
+    input: 1.5,
+    cacheRead: 0.15,
+    output: 9
+  },
+  {
+    id: "gemini-3.1-flash-lite",
+    name: "Gemini 3.1 Flash-Lite",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: false,
+    googleHeadingIds: ["gemini-3.1-flash-lite"],
+    openRouterId: "google/gemini-3.1-flash-lite",
+    patterns: [/gemini[-_]?3[._-]?1[-_]?flash[-_]?lite/i],
+    input: 0.25,
+    cacheRead: 0.025,
+    output: 1.5
+  },
+  {
+    id: "gemini-3-flash",
+    name: "Gemini 3 Flash",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: false,
+    googleHeadingIds: ["gemini-3-flash-preview"],
+    openRouterId: "google/gemini-3-flash-preview",
+    patterns: [/gemini[-_]?3[-_]?flash(?!.*lite)/i],
+    input: 0.5,
+    cacheRead: 0.05,
+    output: 3
+  },
+  {
+    id: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: false,
+    googleHeadingIds: ["gemini-2.5-pro"],
+    openRouterId: "google/gemini-2.5-pro",
+    patterns: [/gemini[-_]?2[._-]?5[-_]?pro/i],
+    input: 1.25,
+    cacheRead: 0.125,
+    output: 10,
+    longContext: {
+      threshold: 2e5,
+      input: 2.5,
+      cacheRead: 0.25,
+      output: 15
+    }
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    name: "Gemini 2.5 Flash-Lite",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: false,
+    googleHeadingIds: ["gemini-2.5-flash-lite"],
+    openRouterId: "google/gemini-2.5-flash-lite",
+    patterns: [/gemini[-_]?2[._-]?5[-_]?flash[-_]?lite/i],
+    input: 0.1,
+    cacheRead: 0.01,
+    output: 0.4
+  },
+  {
+    id: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+    shortNote: "",
+    provider: "google",
+    inAntigravity: false,
+    googleHeadingIds: ["gemini-2.5-flash"],
+    openRouterId: "google/gemini-2.5-flash",
+    patterns: [/gemini[-_]?2[._-]?5[-_]?flash(?!.*lite)/i],
+    input: 0.3,
+    cacheRead: 0.03,
+    output: 2.5
+  },
+  {
+    id: "gpt-5.5",
+    name: "GPT-5.5",
+    shortNote: "",
+    provider: "openai",
+    inAntigravity: false,
+    openRouterId: "openai/gpt-5.5",
+    patterns: [/gpt[-_]?5[._-]5/i],
+    input: 5,
+    cacheRead: 0.5,
+    output: 30
+  },
+  {
+    id: "gpt-5.4",
+    name: "GPT-5.4",
+    shortNote: "",
+    provider: "openai",
+    inAntigravity: false,
+    openRouterId: "openai/gpt-5.4",
+    patterns: [/gpt[-_]?5[._-]4(?!.*(?:mini|nano))/i],
+    input: 2.5,
+    cacheRead: 0.25,
+    output: 15
+  },
+  {
+    id: "gpt-5.2",
+    name: "GPT-5.2",
+    shortNote: "",
+    provider: "openai",
+    inAntigravity: false,
+    openRouterId: "openai/gpt-5.2",
+    patterns: [/gpt[-_]?5[._-]2/i],
+    input: 1.75,
+    cacheRead: 0.175,
+    output: 14
+  },
+  {
+    id: "gpt-5",
+    name: "GPT-5 / 5.1",
+    shortNote: "",
+    provider: "openai",
+    inAntigravity: false,
+    openRouterId: "openai/gpt-5",
+    patterns: [/gpt[-_]?5(?:[._-]1)?(?!\d|.*(?:mini|nano))/i],
+    input: 1.25,
+    cacheRead: 0.125,
+    output: 10
+  },
+  {
+    id: "gpt-4.1",
+    name: "GPT-4.1",
+    shortNote: "",
+    provider: "openai",
+    inAntigravity: false,
+    openRouterId: "openai/gpt-4.1",
+    patterns: [/gpt[-_]?4[._-]1(?!.*(?:mini|nano))/i],
+    input: 2,
+    cacheRead: 0.5,
+    output: 8
   }
-  return DEFAULT_PRICING;
+];
+var FALLBACK_FAMILY_IDS = [
+  { match: /flash[-_]?lite/i, targetId: "gemini-3.5-flash-lite" },
+  { match: /flash/i, targetId: "gemini-3.8-flash" },
+  { match: /gemini[-_]?4/i, targetId: "gemini-4-neon" },
+  { match: /gemini.*pro|gemini[-_]?3/i, targetId: "gemini-3.1-pro" },
+  { match: /opus/i, targetId: "claude-opus-5.5" },
+  { match: /sonnet/i, targetId: "claude-sonnet-5.5" },
+  { match: /haiku/i, targetId: "claude-haiku-5.5" },
+  { match: /gpt|o3|o4/i, targetId: "gpt-5.4" }
+];
+var DEFAULT_RATE = {
+  id: "default",
+  name: "\u9ED8\u8BA4\u53C2\u8003\u4EF7",
+  input: 2,
+  cacheRead: 0.2,
+  output: 12,
+  longContext: null
+};
+var pricingCacheFile = "";
+var liveOverrides = /* @__PURE__ */ new Map();
+var pricingMeta = {
+  mode: "builtin",
+  // 'builtin' | 'live'
+  updatedAt: "",
+  baselineDate: BASELINE_DATE,
+  sources: ["ai.google.dev", "platform.claude.com"],
+  liveModelCount: 0,
+  lastRefreshError: ""
+};
+function roundRate(n) {
+  return Number(Number(n).toFixed(4));
 }
-function calcCostUsd(model, freshInput, cacheRead, output) {
-  const p = getModelPricing(model);
-  const actual = (freshInput * p.input + cacheRead * p.cacheRead + output * p.output) / 1e6;
-  const withoutCache = ((freshInput + cacheRead) * p.input + output * p.output) / 1e6;
+function isValidRates(r) {
+  if (!r) return false;
+  const { input, cacheRead, output } = r;
+  return Number.isFinite(input) && Number.isFinite(output) && Number.isFinite(cacheRead) && input > 0 && input <= 200 && output > 0 && output <= 500 && cacheRead >= 0 && cacheRead <= input;
+}
+function resolveBaselineRate(def, now = /* @__PURE__ */ new Date()) {
+  if (def.scheduledChange && def.scheduledChange.effectiveDate) {
+    const effMs = Date.parse(def.scheduledChange.effectiveDate + "T00:00:00Z");
+    if (Number.isFinite(effMs) && now.getTime() >= effMs) {
+      return {
+        input: def.scheduledChange.input,
+        cacheRead: def.scheduledChange.cacheRead,
+        output: def.scheduledChange.output,
+        longContext: def.longContext || null,
+        source: "builtin"
+      };
+    }
+  }
+  return {
+    input: def.input,
+    cacheRead: def.cacheRead,
+    output: def.output,
+    longContext: def.longContext || null,
+    source: "builtin"
+  };
+}
+function getEffectiveEntry(def, now = /* @__PURE__ */ new Date()) {
+  const override = liveOverrides.get(def.id);
+  if (override && isValidRates(override)) {
+    return {
+      id: def.id,
+      name: def.name,
+      shortNote: def.shortNote || "",
+      provider: def.provider,
+      inAntigravity: def.inAntigravity,
+      input: roundRate(override.input),
+      cacheRead: roundRate(override.cacheRead),
+      output: roundRate(override.output),
+      longContext: override.longContext || def.longContext || null,
+      source: override.source || "official"
+    };
+  }
+  const base = resolveBaselineRate(def, now);
+  return {
+    id: def.id,
+    name: def.name,
+    shortNote: def.shortNote || "",
+    provider: def.provider,
+    inAntigravity: def.inAntigravity,
+    input: roundRate(base.input),
+    cacheRead: roundRate(base.cacheRead),
+    output: roundRate(base.output),
+    longContext: base.longContext,
+    source: "builtin"
+  };
+}
+function initPricingCache(dataDir) {
+  if (!dataDir) return;
+  pricingCacheFile = import_node_path.default.join(dataDir, "pricing-cache-v1.json");
+  try {
+    if (!import_node_fs.default.existsSync(pricingCacheFile)) return;
+    const raw = JSON.parse(import_node_fs.default.readFileSync(pricingCacheFile, "utf-8"));
+    if (!raw || typeof raw !== "object" || !raw.models) return;
+    const next = /* @__PURE__ */ new Map();
+    for (const [id, entry] of Object.entries(raw.models)) {
+      if (isValidRates(entry)) {
+        next.set(id, {
+          input: roundRate(entry.input),
+          cacheRead: roundRate(entry.cacheRead),
+          output: roundRate(entry.output),
+          longContext: entry.longContext && isValidRates(entry.longContext) ? entry.longContext : null,
+          source: entry.source || "official"
+        });
+      }
+    }
+    if (next.size > 0) {
+      liveOverrides = next;
+      pricingMeta = {
+        mode: "live",
+        updatedAt: raw.updatedAt || "",
+        baselineDate: BASELINE_DATE,
+        sources: Array.isArray(raw.sources) && raw.sources.length ? raw.sources : ["ai.google.dev", "platform.claude.com"],
+        liveModelCount: next.size,
+        lastRefreshError: ""
+      };
+    }
+  } catch {
+  }
+}
+function savePricingCache() {
+  if (!pricingCacheFile) return;
+  try {
+    const models = {};
+    for (const [id, v] of liveOverrides.entries()) {
+      models[id] = v;
+    }
+    import_node_fs.default.mkdirSync(import_node_path.default.dirname(pricingCacheFile), { recursive: true });
+    import_node_fs.default.writeFileSync(
+      pricingCacheFile,
+      JSON.stringify(
+        {
+          version: 1,
+          updatedAt: pricingMeta.updatedAt,
+          sources: pricingMeta.sources,
+          models
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+  } catch {
+  }
+}
+function getModelPricing(modelName = "") {
+  const name = String(modelName || "").trim();
+  for (const def of MODEL_DEFINITIONS) {
+    if (def.patterns.some((re) => re.test(name))) {
+      return getEffectiveEntry(def);
+    }
+  }
+  for (const fb of FALLBACK_FAMILY_IDS) {
+    if (fb.match.test(name)) {
+      const target = MODEL_DEFINITIONS.find((d) => d.id === fb.targetId);
+      if (target) return getEffectiveEntry(target);
+    }
+  }
+  return DEFAULT_RATE;
+}
+function calcStepCostUsd(modelName, freshInput, cacheRead, output) {
+  const entry = getModelPricing(modelName);
+  const totalInput = freshInput + cacheRead;
+  const tier = entry.longContext && totalInput > entry.longContext.threshold ? entry.longContext : entry;
+  const actual = (freshInput * tier.input + cacheRead * tier.cacheRead + output * tier.output) / 1e6;
+  const withoutCache = (totalInput * tier.input + output * tier.output) / 1e6;
   return {
     actual,
     withoutCache,
-    saved: Math.max(0, withoutCache - actual)
+    saved: Math.max(0, withoutCache - actual),
+    pricingId: entry.id
   };
 }
+function getPricingCatalogSnapshot(observedModels = []) {
+  const now = /* @__PURE__ */ new Date();
+  const observedIds = /* @__PURE__ */ new Set();
+  for (const m of observedModels) {
+    const matched = getModelPricing(m);
+    if (matched?.id && matched.id !== "default") {
+      observedIds.add(matched.id);
+    }
+  }
+  const rows = [];
+  for (const def of MODEL_DEFINITIONS) {
+    if (!def.inAntigravity && !observedIds.has(def.id)) continue;
+    const eff = getEffectiveEntry(def, now);
+    rows.push({
+      id: eff.id,
+      name: eff.name,
+      shortNote: eff.shortNote,
+      provider: eff.provider,
+      inAntigravity: eff.inAntigravity,
+      usedLocally: observedIds.has(eff.id),
+      input: eff.input,
+      cacheRead: eff.cacheRead,
+      output: eff.output,
+      longContext: eff.longContext ? {
+        threshold: eff.longContext.threshold,
+        input: roundRate(eff.longContext.input),
+        cacheRead: roundRate(eff.longContext.cacheRead),
+        output: roundRate(eff.longContext.output)
+      } : null,
+      source: eff.source
+    });
+  }
+  return {
+    meta: { ...pricingMeta },
+    rows
+  };
+}
+function parseDollarNumber(text) {
+  const m = String(text || "").match(/\$([0-9]+(?:\.[0-9]+)?)/);
+  return m ? Number(m[1]) : null;
+}
+function pickActiveGooglePrice(lines, now = /* @__PURE__ */ new Date()) {
+  const relevant = lines.filter((l) => !/storage price|per hour/i.test(l) && /\$\d/.test(l));
+  if (relevant.length === 0) return { base: null, longVal: null };
+  const leLine = relevant.find((l) => /<=|up to/i.test(l));
+  const gtLine = relevant.find((l) => />|over/i.test(l));
+  if (leLine && gtLine) {
+    return {
+      base: parseDollarNumber(leLine),
+      longVal: parseDollarNumber(gtLine)
+    };
+  }
+  const startingLine = relevant.find((l) => /starting\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}/i.test(l));
+  const throughLine = relevant.find((l) => /through\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}/i.test(l));
+  if (startingLine) {
+    const dm = startingLine.match(/starting\s+([A-Z][a-z]+\s+\d{1,2},\s+\d{4})/i);
+    if (dm) {
+      const effMs = Date.parse(dm[1]);
+      if (Number.isFinite(effMs) && now.getTime() >= effMs) {
+        return { base: parseDollarNumber(startingLine), longVal: null };
+      }
+      if (throughLine) {
+        return { base: parseDollarNumber(throughLine), longVal: null };
+      }
+    }
+  }
+  const textLine = relevant.find((l) => /text/i.test(l)) || relevant[0];
+  return { base: parseDollarNumber(textLine), longVal: null };
+}
+function parseGoogleOfficialPricingMd(markdown, now = /* @__PURE__ */ new Date()) {
+  const result = /* @__PURE__ */ new Map();
+  if (!markdown || typeof markdown !== "string") return result;
+  const sections = markdown.split(/\n## /);
+  const byHeadingId = /* @__PURE__ */ new Map();
+  for (const sec of sections) {
+    const firstLine = sec.split("\n")[0] || "";
+    const idMatch = firstLine.match(/id="([^"]+)"/);
+    if (idMatch) {
+      byHeadingId.set(idMatch[1].toLowerCase(), sec);
+    }
+  }
+  for (const def of MODEL_DEFINITIONS) {
+    if (def.provider !== "google" || !def.googleHeadingIds) continue;
+    let sec = null;
+    for (const hid of def.googleHeadingIds) {
+      if (byHeadingId.has(hid.toLowerCase())) {
+        sec = byHeadingId.get(hid.toLowerCase());
+        break;
+      }
+    }
+    if (!sec) continue;
+    const stdIdx = sec.indexOf('{% tab title="Standard" %}');
+    const stdSlice = stdIdx >= 0 ? sec.slice(stdIdx) : sec;
+    const endTabIdx = stdSlice.indexOf("{% /tab %}");
+    const block = endTabIdx >= 0 ? stdSlice.slice(0, endTabIdx) : stdSlice;
+    const tableRows = block.split(/\n\s*---\s*\n/);
+    const findRowLines = (labelRe) => {
+      const row = tableRows.find((r) => labelRe.test(r));
+      if (!row) return [];
+      return row.split("\n").map((l) => l.trim());
+    };
+    const inParsed = pickActiveGooglePrice(findRowLines(/^\s*\*\s*Input price/im), now);
+    const outParsed = pickActiveGooglePrice(findRowLines(/^\s*\*\s*Output price/im), now);
+    const cacheParsed = pickActiveGooglePrice(findRowLines(/^\s*\*\s*Context caching price/im), now);
+    if (inParsed.base !== null && outParsed.base !== null) {
+      const cacheVal = cacheParsed.base !== null ? cacheParsed.base : roundRate(inParsed.base * 0.1);
+      const entry = {
+        input: roundRate(inParsed.base),
+        cacheRead: roundRate(cacheVal),
+        output: roundRate(outParsed.base),
+        source: "ai.google.dev"
+      };
+      if (inParsed.longVal !== null && outParsed.longVal !== null) {
+        entry.longContext = {
+          threshold: def.longContext?.threshold || 2e5,
+          input: roundRate(inParsed.longVal),
+          cacheRead: roundRate(cacheParsed.longVal !== null ? cacheParsed.longVal : inParsed.longVal * 0.1),
+          output: roundRate(outParsed.longVal)
+        };
+      }
+      if (isValidRates(entry)) {
+        result.set(def.id, entry);
+      }
+    }
+  }
+  return result;
+}
+function parseAnthropicOfficialPricingMd(markdown) {
+  const result = /* @__PURE__ */ new Map();
+  if (!markdown || typeof markdown !== "string") return result;
+  const lines = markdown.split("\n");
+  const parsedRows = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith("|") || !line.includes("Claude")) continue;
+    const cells = line.split("|").map((c) => c.replace(/<[^>]+>/g, "").trim()).filter((_, i, arr) => i > 0 && i < arr.length - 1);
+    if (cells.length < 6) continue;
+    const modelCell = cells[0];
+    const input = parseDollarNumber(cells[1]);
+    const cacheRead = parseDollarNumber(cells[4]);
+    const output = parseDollarNumber(cells[5]);
+    if (input === null || cacheRead === null || output === null) continue;
+    parsedRows.push({ modelCell, input, cacheRead, output });
+  }
+  for (const def of MODEL_DEFINITIONS) {
+    if (def.provider !== "anthropic" || !def.anthropicNames) continue;
+    for (const targetName of def.anthropicNames) {
+      const re = new RegExp(`^${targetName.replace(/\./g, "\\.")}(?:\\s*\\(|$)`, "i");
+      const matches = parsedRows.filter((r) => re.test(r.modelCell));
+      if (matches.length === 0) continue;
+      const baseRow = matches.find((r) => !/over\s+[\d,]+/i.test(r.modelCell)) || matches[0];
+      const overRow = matches.find((r) => /over\s+[\d,]+/i.test(r.modelCell));
+      const entry = {
+        input: roundRate(baseRow.input),
+        cacheRead: roundRate(baseRow.cacheRead),
+        output: roundRate(baseRow.output),
+        source: "platform.claude.com"
+      };
+      if (overRow) {
+        entry.longContext = {
+          threshold: def.longContext?.threshold || 1e5,
+          input: roundRate(overRow.input),
+          cacheRead: roundRate(overRow.cacheRead),
+          output: roundRate(overRow.output)
+        };
+      }
+      if (isValidRates(entry)) {
+        result.set(def.id, entry);
+        break;
+      }
+    }
+  }
+  return result;
+}
+function parseOpenRouterFallback(json, missingIds) {
+  const result = /* @__PURE__ */ new Map();
+  if (!json || !Array.isArray(json.data) || missingIds.size === 0) return result;
+  const byId = /* @__PURE__ */ new Map();
+  for (const m of json.data) {
+    if (m?.id && m.pricing) byId.set(m.id.toLowerCase(), m.pricing);
+  }
+  for (const def of MODEL_DEFINITIONS) {
+    if (!missingIds.has(def.id) || !def.openRouterId) continue;
+    const p = byId.get(def.openRouterId.toLowerCase());
+    if (!p) continue;
+    const input = Number(p.prompt) * 1e6;
+    const output = Number(p.completion) * 1e6;
+    const cacheRead = p.input_cache_read !== void 0 ? Number(p.input_cache_read) * 1e6 : input * 0.1;
+    const entry = {
+      input: roundRate(input),
+      cacheRead: roundRate(cacheRead),
+      output: roundRate(output),
+      source: "openrouter.ai"
+    };
+    if (isValidRates(entry)) {
+      result.set(def.id, entry);
+    }
+  }
+  return result;
+}
+async function fetchTextWithTimeout(url, timeoutMs = 8e3) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { "User-Agent": "agy-token-monitor/0.2.3" }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function refreshPricingFromOfficial() {
+  const now = /* @__PURE__ */ new Date();
+  const merged = /* @__PURE__ */ new Map();
+  const okSources = [];
+  const errors = [];
+  const [googleRes, anthropicRes] = await Promise.allSettled([
+    fetchTextWithTimeout(GOOGLE_PRICING_URL, 8e3),
+    fetchTextWithTimeout(ANTHROPIC_PRICING_URL, 8e3)
+  ]);
+  if (googleRes.status === "fulfilled") {
+    const parsed = parseGoogleOfficialPricingMd(googleRes.value, now);
+    for (const [id, v] of parsed.entries()) merged.set(id, v);
+    if (parsed.size > 0) okSources.push("ai.google.dev");
+    else errors.push("Google \u5B98\u65B9\u6587\u6863\u89E3\u6790\u4E3A\u7A7A");
+  } else {
+    errors.push(`Google \u5B98\u65B9\u6E90\u5931\u8D25 (${googleRes.reason?.message || "network"})`);
+  }
+  if (anthropicRes.status === "fulfilled") {
+    const parsed = parseAnthropicOfficialPricingMd(anthropicRes.value);
+    for (const [id, v] of parsed.entries()) merged.set(id, v);
+    if (parsed.size > 0) okSources.push("platform.claude.com");
+    else errors.push("Anthropic \u5B98\u65B9\u6587\u6863\u89E3\u6790\u4E3A\u7A7A");
+  } else {
+    errors.push(`Anthropic \u5B98\u65B9\u6E90\u5931\u8D25 (${anthropicRes.reason?.message || "network"})`);
+  }
+  const missingIds = new Set(
+    MODEL_DEFINITIONS.filter((d) => !merged.has(d.id) && d.openRouterId).map((d) => d.id)
+  );
+  const needOpenRouter = okSources.length < 2 || MODEL_DEFINITIONS.some((d) => d.inAntigravity && !merged.has(d.id));
+  if (needOpenRouter && missingIds.size > 0) {
+    try {
+      const raw = await fetchTextWithTimeout(OPENROUTER_MODELS_URL, 8e3);
+      const parsed = parseOpenRouterFallback(JSON.parse(raw), missingIds);
+      for (const [id, v] of parsed.entries()) merged.set(id, v);
+      if (parsed.size > 0) okSources.push("openrouter.ai");
+    } catch (err) {
+      errors.push(`OpenRouter \u5907\u7528\u6E90\u5931\u8D25 (${err?.message || "network"})`);
+    }
+  }
+  if (merged.size === 0) {
+    const errMsg = errors.join("\uFF1B") || "\u65E0\u6CD5\u8FDE\u63A5\u5230\u5B98\u65B9\u4EF7\u683C\u6E90";
+    pricingMeta = {
+      ...pricingMeta,
+      lastRefreshError: errMsg
+    };
+    return {
+      ok: false,
+      updatedCount: 0,
+      sources: [],
+      error: errMsg,
+      meta: { ...pricingMeta }
+    };
+  }
+  for (const [id, v] of merged.entries()) {
+    liveOverrides.set(id, v);
+  }
+  pricingMeta = {
+    mode: "live",
+    updatedAt: now.toISOString(),
+    baselineDate: BASELINE_DATE,
+    sources: okSources,
+    liveModelCount: liveOverrides.size,
+    lastRefreshError: errors.length > 0 && okSources.length > 0 ? `\u90E8\u5206\u6E90\u964D\u7EA7: ${errors.join("\uFF1B")}` : ""
+  };
+  savePricingCache();
+  return {
+    ok: true,
+    updatedCount: merged.size,
+    sources: okSources,
+    warning: pricingMeta.lastRefreshError,
+    meta: { ...pricingMeta }
+  };
+}
+
+// src/fxEngine.mjs
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
+var BOC_FX_URL = "https://www.boc.cn/sourcedb/whpj/index.html";
+var CMB_FX_URL = "https://fx.cmbchina.com/api/v1/fx/rate";
+var ERAPI_FX_URL = "https://open.er-api.com/v6/latest/USD";
+var BASELINE_FX = {
+  rate: 6.7,
+  bank: "\u4E2D\u56FD\u94F6\u884C",
+  rateType: "\u73B0\u6C47\u5356\u51FA\u4EF7",
+  source: "boc.cn",
+  quoteTime: "2026-12-14",
+  quoteDate: "2026-12-14",
+  fetchedAt: "",
+  mode: "builtin",
+  // 'builtin' | 'live'
+  lastError: ""
+};
+var fxCacheFile = "";
+var currentFx = { ...BASELINE_FX };
+var bgInFlight = false;
+var lastAttemptMs = 0;
+function formatLocalDate(d = /* @__PURE__ */ new Date()) {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+function isValidRate(v) {
+  return Number.isFinite(v) && v >= 4 && v <= 12;
+}
+function roundFx(v) {
+  return Number(Number(v).toFixed(4));
+}
+function getFxSnapshot() {
+  return { ...currentFx };
+}
+function initFxCache(dataDir) {
+  if (!dataDir) return;
+  fxCacheFile = import_node_path2.default.join(dataDir, "fx-cache-v1.json");
+  try {
+    if (!import_node_fs2.default.existsSync(fxCacheFile)) return;
+    const raw = JSON.parse(import_node_fs2.default.readFileSync(fxCacheFile, "utf-8"));
+    if (raw && isValidRate(Number(raw.rate))) {
+      currentFx = {
+        rate: roundFx(raw.rate),
+        bank: String(raw.bank || "\u4E2D\u56FD\u94F6\u884C"),
+        rateType: String(raw.rateType || "\u73B0\u6C47\u5356\u51FA\u4EF7"),
+        source: String(raw.source || "boc.cn"),
+        quoteTime: String(raw.quoteTime || raw.quoteDate || ""),
+        quoteDate: String(raw.quoteDate || ""),
+        fetchedAt: String(raw.fetchedAt || ""),
+        mode: raw.mode === "live" ? "live" : "builtin",
+        lastError: ""
+      };
+    }
+  } catch {
+  }
+}
+function saveFxCache() {
+  if (!fxCacheFile) return;
+  try {
+    import_node_fs2.default.mkdirSync(import_node_path2.default.dirname(fxCacheFile), { recursive: true });
+    import_node_fs2.default.writeFileSync(fxCacheFile, JSON.stringify(currentFx, null, 2), "utf-8");
+  } catch {
+  }
+}
+async function fetchWithTimeout(url, timeoutMs = 6e3) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function parseBocUsdSellingRate(html) {
+  if (!html || typeof html !== "string") return null;
+  const rowMatch = html.match(/<tr[^>]*data-currency=['"]美元['"][^>]*>([\s\S]*?)<\/tr>/i) || html.match(/<tr[^>]*>\s*<td[^>]*>\s*美元\s*<\/td>([\s\S]*?)<\/tr>/i);
+  if (!rowMatch) return null;
+  const fullRow = rowMatch[0];
+  const cells = [...fullRow.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map(
+    (m) => m[1].replace(/<[^>]+>/g, "").trim()
+  );
+  if (cells.length < 7) return null;
+  const sellPer100 = Number(cells[3]);
+  const rate = roundFx(sellPer100 / 100);
+  if (!isValidRate(rate)) return null;
+  const rawDateTime = cells[6] || "";
+  const normDateTime = rawDateTime.replace(/\//g, "-").trim();
+  const dateMatch = normDateTime.match(/(\d{4}-\d{2}-\d{2})/);
+  const quoteDate = dateMatch ? dateMatch[1] : formatLocalDate();
+  return {
+    rate,
+    bank: "\u4E2D\u56FD\u94F6\u884C",
+    rateType: "\u73B0\u6C47\u5356\u51FA\u4EF7",
+    source: "boc.cn",
+    quoteTime: normDateTime || quoteDate,
+    quoteDate
+  };
+}
+function parseCmbUsdSellingRate(json) {
+  const rows = json?.body;
+  if (!Array.isArray(rows)) return null;
+  const usd = rows.find((x) => x?.ccyNbr === "\u7F8E\u5143" || /USD/i.test(String(x?.ccyNbrEng || "")));
+  if (!usd) return null;
+  const sellPer100 = Number(usd.rthOfr);
+  const rate = roundFx(sellPer100 / 100);
+  if (!isValidRate(rate)) return null;
+  const rawDat = String(usd.ratDat || "");
+  const dm = rawDat.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);
+  const quoteDate = dm ? `${dm[1]}-${dm[2].padStart(2, "0")}-${dm[3].padStart(2, "0")}` : formatLocalDate();
+  const tim = String(usd.ratTim || "").trim();
+  return {
+    rate,
+    bank: "\u62DB\u5546\u94F6\u884C",
+    rateType: "\u73B0\u6C47\u5356\u51FA\u4EF7",
+    source: "fx.cmbchina.com",
+    quoteTime: tim ? `${quoteDate} ${tim}` : quoteDate,
+    quoteDate
+  };
+}
+async function refreshFxRateFromBank() {
+  const errors = [];
+  let parsed = null;
+  try {
+    const html = await fetchWithTimeout(BOC_FX_URL, 6e3);
+    parsed = parseBocUsdSellingRate(html);
+    if (!parsed) errors.push("\u4E2D\u56FD\u94F6\u884C\u724C\u4EF7\u89E3\u6790\u5931\u8D25");
+  } catch (err) {
+    errors.push(`\u4E2D\u56FD\u94F6\u884C\u8FDE\u63A5\u5931\u8D25 (${err?.message || "network"})`);
+  }
+  if (!parsed) {
+    try {
+      const txt = await fetchWithTimeout(CMB_FX_URL, 6e3);
+      parsed = parseCmbUsdSellingRate(JSON.parse(txt));
+      if (!parsed) errors.push("\u62DB\u5546\u94F6\u884C\u724C\u4EF7\u89E3\u6790\u5931\u8D25");
+    } catch (err) {
+      errors.push(`\u62DB\u5546\u94F6\u884C\u8FDE\u63A5\u5931\u8D25 (${err?.message || "network"})`);
+    }
+  }
+  if (!parsed) {
+    try {
+      const txt = await fetchWithTimeout(ERAPI_FX_URL, 6e3);
+      const data = JSON.parse(txt);
+      const rate = roundFx(Number(data?.rates?.CNY));
+      if (isValidRate(rate)) {
+        const quoteDate = formatLocalDate();
+        parsed = {
+          rate,
+          bank: "\u56FD\u9645\u5E02\u573A",
+          rateType: "\u53C2\u8003\u4E2D\u95F4\u4EF7",
+          source: "open.er-api.com",
+          quoteTime: quoteDate,
+          quoteDate
+        };
+      } else {
+        errors.push("\u5907\u7528\u6C47\u7387\u89E3\u6790\u5931\u8D25");
+      }
+    } catch (err) {
+      errors.push(`\u5907\u7528\u6C47\u7387\u6E90\u5931\u8D25 (${err?.message || "network"})`);
+    }
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  if (!parsed) {
+    const errMsg = errors.join("\uFF1B") || "\u65E0\u6CD5\u83B7\u53D6\u94F6\u884C\u5B9E\u65F6\u6C47\u7387";
+    currentFx = { ...currentFx, lastError: errMsg };
+    return {
+      ok: false,
+      error: errMsg,
+      fx: { ...currentFx }
+    };
+  }
+  currentFx = {
+    ...parsed,
+    fetchedAt: nowIso,
+    mode: "live",
+    lastError: ""
+  };
+  saveFxCache();
+  return {
+    ok: true,
+    fx: { ...currentFx }
+  };
+}
+async function ensureTodayFxRate() {
+  const today = formatLocalDate();
+  if (currentFx.mode === "live" && currentFx.quoteDate === today) {
+    return { ok: true, cached: true, fx: { ...currentFx } };
+  }
+  return await refreshFxRateFromBank();
+}
+function ensureTodayFxRateInBackground() {
+  const today = formatLocalDate();
+  const now = Date.now();
+  const isFreshToday = currentFx.mode === "live" && currentFx.quoteDate === today;
+  if (isFreshToday || bgInFlight) return;
+  if (now - lastAttemptMs < 5 * 6e4) return;
+  bgInFlight = true;
+  lastAttemptMs = now;
+  refreshFxRateFromBank().catch(() => {
+  }).finally(() => {
+    bgInFlight = false;
+  });
+}
+
+// src/dataEngine.mjs
+var DEFAULT_BRAIN_DIR = import_node_path3.default.join(import_node_os.default.homedir(), ".gemini", "antigravity", "brain");
 function formatGap(sec) {
   if (sec >= 3600) return `${(sec / 3600).toFixed(1)}h`;
   if (sec >= 60) return `${(sec / 60).toFixed(1)}m`;
@@ -21659,10 +22678,10 @@ var indexFlushTimer = null;
 var indexFilePath = "";
 function initDiskIndex(dataDir) {
   if (!dataDir) return;
-  indexFilePath = import_node_path.default.join(dataDir, "session-index-v1.json");
+  indexFilePath = import_node_path3.default.join(dataDir, "session-index-v1.json");
   try {
-    if (!import_node_fs.default.existsSync(indexFilePath)) return;
-    const raw = JSON.parse(import_node_fs.default.readFileSync(indexFilePath, "utf-8"));
+    if (!import_node_fs3.default.existsSync(indexFilePath)) return;
+    const raw = JSON.parse(import_node_fs3.default.readFileSync(indexFilePath, "utf-8"));
     if (raw && typeof raw === "object" && raw.entries) {
       for (const [fp, entry] of Object.entries(raw.entries)) {
         if (entry && entry.key && entry.parsed) {
@@ -21686,8 +22705,8 @@ function scheduleIndexFlush() {
       for (const [k, v] of fileCache.entries()) {
         entries[k] = v;
       }
-      import_node_fs.default.mkdirSync(import_node_path.default.dirname(indexFilePath), { recursive: true });
-      import_node_fs.default.writeFileSync(indexFilePath, JSON.stringify({ entries }), "utf-8");
+      import_node_fs3.default.mkdirSync(import_node_path3.default.dirname(indexFilePath), { recursive: true });
+      import_node_fs3.default.writeFileSync(indexFilePath, JSON.stringify({ entries }), "utf-8");
     } catch {
     }
   }, 1500);
@@ -21743,7 +22762,7 @@ function parseTranscriptFile(filePath, cid, stat) {
   }
   let content = "";
   try {
-    content = import_node_fs.default.readFileSync(filePath, "utf-8");
+    content = import_node_fs3.default.readFileSync(filePath, "utf-8");
   } catch {
     return null;
   }
@@ -21831,7 +22850,7 @@ function enrichSteps(rawSteps, lowHitThreshold) {
         coldReason = "\u5927\u5757\u65B0\u589E\u8F93\u5165\u6216\u524D\u7F00\u53D8\u5316 \xB7 \u547D\u4E2D\u9AA4\u964D";
       }
     }
-    const cost = calcCostUsd(st.model, st.inputTokens, st.cacheReadTokens, st.outputTokens);
+    const cost = calcStepCostUsd(st.model, st.inputTokens, st.cacheReadTokens, st.outputTokens);
     prevTsMs = st.tsMs;
     prevTotalIn = totalInput;
     return {
@@ -21872,22 +22891,22 @@ function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAULT_BRAIN
   refreshConversationMetaInBackground();
   const convMeta = convMetaCache.byId;
   const sessions = [];
-  if (!import_node_fs.default.existsSync(brainDir)) {
+  if (!import_node_fs3.default.existsSync(brainDir)) {
     return sessions;
   }
   let entries;
   try {
-    entries = import_node_fs.default.readdirSync(brainDir, { withFileTypes: true });
+    entries = import_node_fs3.default.readdirSync(brainDir, { withFileTypes: true });
   } catch {
     return sessions;
   }
   for (const ent of entries) {
     if (!ent.isDirectory()) continue;
     const cid = ent.name;
-    const transcriptPath = import_node_path.default.join(brainDir, cid, ".system_generated", "logs", "transcript.jsonl");
+    const transcriptPath = import_node_path3.default.join(brainDir, cid, ".system_generated", "logs", "transcript.jsonl");
     let stat;
     try {
-      stat = import_node_fs.default.statSync(transcriptPath);
+      stat = import_node_fs3.default.statSync(transcriptPath);
     } catch {
       continue;
     }
@@ -21951,8 +22970,11 @@ function scanAllSessions({ brainDir = process.env.AGY_BRAIN_DIR || DEFAULT_BRAIN
   return sessions;
 }
 function prewarmCache({ dataDir, brainDir } = {}) {
+  initPricingCache(dataDir);
+  initFxCache(dataDir);
   initDiskIndex(dataDir);
   refreshConversationMetaInBackground();
+  ensureTodayFxRateInBackground();
   try {
     scanAllSessions({ brainDir });
   } catch {
@@ -22154,11 +23176,24 @@ function buildDashboardSnapshot({
     updatedAt: s.updatedAt,
     coldAlertCount: s.coldAlertCount
   }));
+  const observedModels = /* @__PURE__ */ new Set();
+  for (const sess of allSessions) {
+    if (sess.primaryModel && sess.primaryModel !== "unknown") observedModels.add(sess.primaryModel);
+    for (const st of sess.steps) {
+      if (st.model && st.model !== "unknown") observedModels.add(st.model);
+    }
+  }
+  const pricing = getPricingCatalogSnapshot([...observedModels]);
+  ensureTodayFxRateInBackground();
+  const fx = getFxSnapshot();
+  const effectivePrefs = { ...prefs, cnyRate: fx.rate };
   return {
     generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     range,
     lowHitThreshold,
-    prefs,
+    prefs: effectivePrefs,
+    pricing,
+    fx,
     currentConversationId: currentCid,
     currentConversationEmpty,
     followMode: explicitId ? "manual" : currentCid ? "current" : "latest",
@@ -22191,7 +23226,7 @@ var DEFAULT_PREFS = {
   refreshIntervalSec: 3,
   lowHitThreshold: 50,
   currency: "USD",
-  cnyRate: 7.2,
+  cnyRate: 6.7,
   stepWindow: 24
 };
 function parseArgs(argv) {
@@ -22203,24 +23238,25 @@ function parseArgs(argv) {
   return opts;
 }
 var CLI_OPTS = parseArgs(process.argv.slice(2));
-var DATA_DIR = CLI_OPTS.dataDir || process.env.TOKEN_MONITOR_DATA_DIR || import_node_path2.default.join(process.cwd(), ".data");
-var HTML_PATH = CLI_OPTS.htmlPath || process.env.TOKEN_MONITOR_APP_HTML || import_node_path2.default.join(__dirname, "app.html");
+var DATA_DIR = CLI_OPTS.dataDir || process.env.TOKEN_MONITOR_DATA_DIR || import_node_path4.default.join(process.cwd(), ".data");
+var HTML_PATH = CLI_OPTS.htmlPath || process.env.TOKEN_MONITOR_APP_HTML || import_node_path4.default.join(__dirname, "app.html");
 function prefsFilePath() {
-  return import_node_path2.default.join(DATA_DIR, "prefs.json");
+  return import_node_path4.default.join(DATA_DIR, "prefs.json");
 }
 function loadPrefs() {
+  const liveRate = getFxSnapshot().rate;
   try {
-    const raw = import_node_fs2.default.readFileSync(prefsFilePath(), "utf-8");
+    const raw = import_node_fs4.default.readFileSync(prefsFilePath(), "utf-8");
     const parsed = JSON.parse(raw);
     return {
       refreshIntervalSec: Number.isFinite(parsed.refreshIntervalSec) ? parsed.refreshIntervalSec : DEFAULT_PREFS.refreshIntervalSec,
       lowHitThreshold: Number.isFinite(parsed.lowHitThreshold) ? parsed.lowHitThreshold : DEFAULT_PREFS.lowHitThreshold,
       currency: parsed.currency === "CNY" ? "CNY" : "USD",
-      cnyRate: Number.isFinite(parsed.cnyRate) && parsed.cnyRate > 0 ? parsed.cnyRate : DEFAULT_PREFS.cnyRate,
+      cnyRate: liveRate,
       stepWindow: [0, 12, 24, 48, 96].includes(Number(parsed.stepWindow)) ? Number(parsed.stepWindow) : DEFAULT_PREFS.stepWindow
     };
   } catch {
-    return { ...DEFAULT_PREFS };
+    return { ...DEFAULT_PREFS, cnyRate: liveRate };
   }
 }
 function savePrefs(partial2) {
@@ -22233,8 +23269,8 @@ function savePrefs(partial2) {
     stepWindow: partial2.stepWindow !== void 0 && [0, 12, 24, 48, 96].includes(Number(partial2.stepWindow)) ? Number(partial2.stepWindow) : current.stepWindow
   };
   try {
-    import_node_fs2.default.mkdirSync(DATA_DIR, { recursive: true });
-    import_node_fs2.default.writeFileSync(prefsFilePath(), JSON.stringify(next, null, 2), "utf-8");
+    import_node_fs4.default.mkdirSync(DATA_DIR, { recursive: true });
+    import_node_fs4.default.writeFileSync(prefsFilePath(), JSON.stringify(next, null, 2), "utf-8");
   } catch {
   }
   return next;
@@ -22256,22 +23292,24 @@ function formatSummaryText(snap) {
 }
 var server = new McpServer({
   name: "token-monitor",
-  version: "0.2.2"
+  version: "0.2.3"
 });
 var cachedHtml = { mtimeMs: 0, text: "" };
 function readAppHtmlCached() {
   try {
-    const st = import_node_fs2.default.statSync(HTML_PATH);
+    const st = import_node_fs4.default.statSync(HTML_PATH);
     if (cachedHtml.text && cachedHtml.mtimeMs === st.mtimeMs) {
       return cachedHtml.text;
     }
-    const text = import_node_fs2.default.readFileSync(HTML_PATH, "utf-8");
+    const text = import_node_fs4.default.readFileSync(HTML_PATH, "utf-8");
     cachedHtml = { mtimeMs: st.mtimeMs, text };
     return text;
   } catch {
-    return import_node_fs2.default.readFileSync(HTML_PATH, "utf-8");
+    return import_node_fs4.default.readFileSync(HTML_PATH, "utf-8");
   }
 }
+initPricingCache(DATA_DIR);
+initFxCache(DATA_DIR);
 server.registerResource(
   "token-monitor-app",
   APP_URI,
@@ -22396,6 +23434,51 @@ server.registerTool(
     return {
       content: [{ type: "text", text: JSON.stringify(saved) }],
       structuredContent: { prefs: saved }
+    };
+  }
+);
+server.registerTool(
+  "refresh_pricing",
+  {
+    title: "Refresh Official Model Pricing",
+    description: "App-only tool to fetch latest official API model pricing from Google/Anthropic docs and recompute costs.",
+    inputSchema: {
+      range: external_exports.enum(["today", "7d", "30d", "all"]).optional(),
+      sessionId: external_exports.string().optional(),
+      lowHitThreshold: external_exports.number().optional()
+    },
+    _meta: {
+      ui: {
+        visibility: ["app"]
+      }
+    }
+  },
+  async (args = {}, extra = {}) => {
+    const [refreshResult, fxResult] = await Promise.all([
+      refreshPricingFromOfficial(),
+      ensureTodayFxRate()
+    ]);
+    const prefs = loadPrefs();
+    const threshold = args?.lowHitThreshold ?? prefs.lowHitThreshold;
+    const snapshot = await buildDashboardSnapshot({
+      range: args?.range || "7d",
+      sessionId: args?.sessionId || "",
+      currentConversationId: extractCurrentConversationId(extra),
+      lowHitThreshold: threshold,
+      prefs
+    });
+    return {
+      content: [
+        {
+          type: "text",
+          text: refreshResult.ok ? `Refreshed ${refreshResult.updatedCount} models from ${refreshResult.sources.join(", ")}` : `Pricing refresh failed: ${refreshResult.error}`
+        }
+      ],
+      structuredContent: {
+        pricingRefresh: refreshResult,
+        fxRefresh: fxResult,
+        snapshot
+      }
     };
   }
 );

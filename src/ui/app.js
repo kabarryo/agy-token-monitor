@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Antigravity Token Monitor', version: '0.2.2' }, {});
+const app = new App({ name: 'Antigravity Token Monitor', version: '0.2.3' }, {});
 
 const state = {
   data: null,
@@ -22,10 +22,12 @@ const state = {
     refreshIntervalSec: 3,
     lowHitThreshold: 50,
     currency: 'USD',
-    cnyRate: 7.2,
+    cnyRate: 6.7,
     stepWindow: 24,
   },
   isRefreshing: false,
+  isRefreshingPricing: false,
+  pricingNotice: null, // { kind: 'ok'|'warn'|'err', text: string }
   lastError: '',
   lastFetchedLocal: '',
   timerId: null,
@@ -68,15 +70,33 @@ function fmtTokens(n) {
   return String(v);
 }
 
+function fmtPrice(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '-';
+  return '$' + Number(n.toFixed(4)).toString();
+}
+
 function fmtCost(usd) {
   const v = Number(usd || 0);
   if (state.prefs.currency === 'CNY') {
-    const cny = v * (state.prefs.cnyRate || 7.2);
+    const rate = state.data?.fx?.rate || state.prefs.cnyRate || 6.7;
+    const cny = v * rate;
     if (cny > 0 && cny < 0.01) return '<¥0.01';
     return '¥' + cny.toFixed(2);
   }
   if (v > 0 && v < 0.01) return '<$0.01';
   return '$' + v.toFixed(2);
+}
+
+function formatFxCaption(fx) {
+  const rateNum = Number(fx?.rate || state.prefs.cnyRate || 6.7);
+  const rateStr = rateNum.toFixed(4);
+  if (!fx) return `按银行当天购汇汇率 ${rateStr} 换算（每日更新）`;
+  const shortDate = String(fx.quoteDate || '').replace(/^\d{4}-/, '');
+  if (fx.mode === 'live') {
+    return `${fx.bank}购汇汇率 ${rateStr}（${shortDate || '今日'} · 每日更新）`;
+  }
+  return `${fx.bank}购汇基线 ${rateStr}（${shortDate || fx.quoteDate} · 每日更新）`;
 }
 
 function fmtTimeShort(iso) {
@@ -238,6 +258,71 @@ function updateRefreshButton(busy = false) {
   }
   if (icon) {
     icon.classList.toggle('spinning', busy);
+  }
+}
+
+function updatePricingRefreshButton(busy = false) {
+  const btn = document.getElementById('btn-refresh-pricing');
+  const icon = document.getElementById('btn-refresh-pricing-icon');
+  if (btn) {
+    btn.disabled = busy;
+  }
+  if (icon) {
+    icon.classList.toggle('spinning', busy);
+  }
+}
+
+async function refreshPricingData() {
+  if (!state.connected || state.isRefreshingPricing) return;
+  const caps = app.getHostCapabilities?.();
+  if (caps && caps.serverTools === false) return;
+
+  state.isRefreshingPricing = true;
+  state.pricingNotice = null;
+  updatePricingRefreshButton(true);
+
+  try {
+    const res = await app.callServerTool({
+      name: 'refresh_pricing',
+      arguments: {
+        range: state.range,
+        sessionId: state.selectedSessionId || undefined,
+        lowHitThreshold: state.prefs.lowHitThreshold,
+      },
+    });
+    const sc = res?.structuredContent;
+    if (sc?.pricingRefresh) {
+      const pr = sc.pricingRefresh;
+      const fxSuffix =
+        sc?.fxRefresh?.ok && sc.fxRefresh.fx
+          ? ` · ${sc.fxRefresh.fx.bank}汇率 ${Number(sc.fxRefresh.fx.rate).toFixed(4)}`
+          : '';
+      if (pr.ok) {
+        const srcText = (pr.sources || []).join(', ');
+        state.pricingNotice = pr.warning
+          ? { kind: 'warn', text: `已同步 ${pr.updatedCount} 项（${pr.warning}）${fxSuffix}` }
+          : { kind: 'ok', text: `已同步 ${pr.updatedCount} 项单价 (${srcText})${fxSuffix}` };
+      } else {
+        state.pricingNotice = { kind: 'err', text: `刷新失败：${pr.error || '请检查网络连接'}` };
+      }
+    } else if (res?.isError) {
+      state.pricingNotice = { kind: 'err', text: '刷新失败，请稍后重试' };
+    }
+    if (sc?.snapshot) {
+      applySnapshot(sc.snapshot, { fromAutoPoll: false });
+    } else if (state.activeTab === 'settings') {
+      const body = document.getElementById('tab-body');
+      if (body) renderSettingsTab(body);
+    }
+  } catch (err) {
+    state.pricingNotice = { kind: 'err', text: `刷新异常：${err?.message || err}` };
+    if (state.activeTab === 'settings') {
+      const body = document.getElementById('tab-body');
+      if (body) renderSettingsTab(body);
+    }
+  } finally {
+    state.isRefreshingPricing = false;
+    updatePricingRefreshButton(false);
   }
 }
 
@@ -508,9 +593,14 @@ function updateTabView({ isAutoRefresh = false, forceFullTab = false } = {}) {
   } else if (state.activeTab === 'sessions') {
     updateSessionsTab(body, tabChanged);
   } else if (state.activeTab === 'settings') {
-    // Settings never depends on polling snapshots — only build when entering/updating settings
+    // Settings never destroys dropdowns during auto-poll; only patch FX caption text if background sync updated it
     if (tabChanged || !isAutoRefresh) {
       renderSettingsTab(body);
+    } else {
+      const fxCap = document.getElementById('fx-rate-caption');
+      if (fxCap && state.data?.fx) {
+        fxCap.textContent = formatFxCaption(state.data.fx);
+      }
     }
   }
 
@@ -1134,6 +1224,78 @@ function patchSessionsList() {
 
 // --- Settings Tab (never blown away by background refresh!) ---
 
+function buildPricingTableHtml() {
+  const pricing = state.data?.pricing;
+  const rows = pricing?.rows || [];
+  if (rows.length === 0) {
+    return '<div class="empty-state" style="padding:12px;">正在加载官方单价表…</div>';
+  }
+  const bodyHtml = rows
+    .map((r) => {
+      const tipParts = [`${r.name} · 来源: ${r.source === 'builtin' ? '内置官方基线' : r.source}`];
+      if (r.longContext) {
+        const k = Math.round(r.longContext.threshold / 1000);
+        tipParts.push(`>${k}K 上下文阶梯: 输入 ${fmtPrice(r.longContext.input)} / 缓存 ${fmtPrice(r.longContext.cacheRead)} / 输出 ${fmtPrice(r.longContext.output)}`);
+      }
+      if (r.usedLocally) tipParts.push('本地日志已使用');
+      const usedDot = r.usedLocally
+        ? '<span class="pricing-used-dot" title="本地会话日志中已使用"></span>'
+        : '';
+      const noteTag = r.shortNote
+        ? `<span class="pricing-note-tag subtle">${esc(r.shortNote)}</span>`
+        : '';
+      return `
+        <tr title="${esc(tipParts.join(' · '))}">
+          <td class="pricing-model-cell">${usedDot}<span>${esc(r.name)}</span>${noteTag}</td>
+          <td class="num-col mono">${fmtPrice(r.input)}</td>
+          <td class="num-col mono color-good">${fmtPrice(r.cacheRead)}</td>
+          <td class="num-col mono">${fmtPrice(r.output)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="table-wrap">
+      <table class="pricing-table">
+        <thead>
+          <tr>
+            <th>模型</th>
+            <th class="num-col">输入</th>
+            <th class="num-col">缓存</th>
+            <th class="num-col">输出</th>
+          </tr>
+        </thead>
+        <tbody>${bodyHtml}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+function buildPricingMetaHtml() {
+  const meta = state.data?.pricing?.meta;
+  const parts = [];
+  if (meta) {
+    const src = (meta.sources || []).join(' / ') || 'ai.google.dev / platform.claude.com';
+    if (meta.mode === 'live' && meta.updatedAt) {
+      parts.push(`官方实时 (${src}) · 更新于 ${fmtDateTime(meta.updatedAt)}`);
+    } else {
+      parts.push(`官方基线 (${meta.baselineDate || '2026-12-14'}) · ${src}`);
+    }
+  }
+  const notice = state.pricingNotice;
+  const noticeCls =
+    notice?.kind === 'ok' ? 'color-good' : notice?.kind === 'warn' ? 'color-warn' : 'color-bad';
+  const noticeHtml = notice
+    ? `<div class="pricing-notice ${noticeCls}">${esc(notice.text)}</div>`
+    : '';
+
+  return `
+    ${parts.length ? `<div class="pricing-meta subtle mono">${esc(parts.join(''))}</div>` : ''}
+    ${noticeHtml}
+  `;
+}
+
 function renderSettingsTab(container) {
   const p = state.prefs;
   container.innerHTML = `
@@ -1193,9 +1355,9 @@ function renderSettingsTab(container) {
         </div>
 
         <div class="setting-row">
-          <div>
+          <div style="min-width:0;">
             <div style="font-weight:500;">费用显示币种</div>
-            <div class="muted" style="font-size:11px;">CNY 按参考汇率 ${p.cnyRate} 换算</div>
+            <div id="fx-rate-caption" class="muted mono" style="font-size:11px;" title="${esc(state.data?.fx ? `${state.data.fx.bank} 信用卡还款购汇价（${state.data.fx.rateType}）· 来源 ${state.data.fx.source} · 牌价 ${state.data.fx.quoteTime}` : '')}">${esc(formatFxCaption(state.data?.fx))}</div>
           </div>
           <select id="pref-currency" class="select-ctrl">
             <option value="USD" ${p.currency === 'USD' ? 'selected' : ''}>美元 (USD $)</option>
@@ -1223,31 +1385,25 @@ function renderSettingsTab(container) {
       <div class="card">
         <div class="card-header">
           <span class="card-title">折算单价参考（$/1M Tokens）</span>
+          <button id="btn-refresh-pricing" type="button" class="btn btn-compact btn-refresh-pricing" title="在线拉取 Google / Anthropic 官方最新 API 单价" ${state.isRefreshingPricing ? 'disabled' : ''}>
+            <svg id="btn-refresh-pricing-icon" class="refresh-icon ${state.isRefreshingPricing ? 'spinning' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+            </svg>
+            <span>刷新数据</span>
+          </button>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>模型族</th>
-                <th class="num-col">输入</th>
-                <th class="num-col">缓存</th>
-                <th class="num-col">输出</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td>Gemini Flagship</td><td class="num-col">$2.5</td><td class="num-col">$0.25</td><td class="num-col">$15</td></tr>
-              <tr><td>Gemini Flash</td><td class="num-col">$0.5</td><td class="num-col">$0.05</td><td class="num-col">$3</td></tr>
-              <tr><td>Flash Lite</td><td class="num-col">$0.15</td><td class="num-col">$0.015</td><td class="num-col">$0.6</td></tr>
-              <tr><td>Claude S / O</td><td class="num-col">$3/$15</td><td class="num-col">$0.3/$1.5</td><td class="num-col">$15/$75</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="subtle" style="font-size:11px;margin-top:8px;">
-          注：Antigravity 订阅按配额计费，以上金额仅用于衡量缓存节省与模型开销对比。
+        ${buildPricingTableHtml()}
+        ${buildPricingMetaHtml()}
+        <div class="subtle" style="font-size:11px;margin-top:6px;">
+          注：Antigravity 订阅按配额计费，以上为官方 API 公开单价，仅用于衡量缓存节省与开销对比；Gemini 4 / Claude 5.5 缓存读取享 95% 折扣。
         </div>
       </div>
     </div>
   `;
+
+  document.getElementById('btn-refresh-pricing')?.addEventListener('click', () => {
+    refreshPricingData();
+  });
 
   document.getElementById('pref-interval').addEventListener('change', (e) => {
     state.selectOpenUntil = 0;
