@@ -151,6 +151,33 @@ select, input[type="text"], input[type="search"], button {
   min-width: 58px;
 }
 
+.session-picker-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-picker-row .select-ctrl {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.btn-back-current {
+  flex-shrink: 0;
+}
+
+.btn-back-current:hover {
+  background: var(--color-background-tertiary, rgba(255,255,255,0.06));
+}
+
+.btn-back-current svg {
+  width: 12px;
+  height: 12px;
+  color: var(--color-text-secondary, #9ca3af);
+  flex-shrink: 0;
+}
+
 .refresh-icon {
   width: 12px;
   height: 12px;

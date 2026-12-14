@@ -447,6 +447,7 @@ export function prewarmCache({ dataDir, brainDir } = {}) {
 export function buildDashboardSnapshot({
   range = '7d',
   sessionId = '',
+  currentConversationId = '',
   lowHitThreshold = 50,
   prefs = {},
   brainDir,
@@ -604,8 +605,26 @@ export function buildDashboardSnapshot({
     })
     .sort((a, b) => b.totalInput - a.totalInput);
 
-  let activeSess = sessionId ? allSessions.find((s) => s.id === sessionId) : null;
-  if (!activeSess && allSessions.length > 0) {
+  const explicitId = String(sessionId || '').trim();
+  const currentCid = String(currentConversationId || '').trim();
+
+  let activeSess = null;
+  let currentConversationEmpty = false;
+
+  if (explicitId) {
+    activeSess = allSessions.find((s) => s.id === explicitId) || null;
+    if (!activeSess && currentCid) {
+      activeSess = allSessions.find((s) => s.id === currentCid) || null;
+    }
+    if (!activeSess && allSessions.length > 0) {
+      activeSess = allSessions[0];
+    }
+  } else if (currentCid) {
+    activeSess = allSessions.find((s) => s.id === currentCid) || null;
+    if (!activeSess) {
+      currentConversationEmpty = true;
+    }
+  } else if (allSessions.length > 0) {
     activeSess = allSessions[0];
   }
 
@@ -634,7 +653,12 @@ export function buildDashboardSnapshot({
       }
     : null;
 
-  const sessionOptions = allSessions.slice(0, 30).map((s) => ({
+  const optionBase = allSessions.slice(0, 30);
+  if (currentCid && !optionBase.some((s) => s.id === currentCid)) {
+    const cur = allSessions.find((s) => s.id === currentCid);
+    if (cur) optionBase.unshift(cur);
+  }
+  const sessionOptions = optionBase.map((s) => ({
     id: s.id,
     shortId: s.shortId,
     title: s.title,
@@ -651,6 +675,9 @@ export function buildDashboardSnapshot({
     range,
     lowHitThreshold,
     prefs,
+    currentConversationId: currentCid,
+    currentConversationEmpty,
+    followMode: explicitId ? 'manual' : currentCid ? 'current' : 'latest',
     summary: {
       totalFreshInput,
       totalCacheRead,

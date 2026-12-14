@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Antigravity Token Monitor', version: '0.2.1' }, {});
+const app = new App({ name: 'Antigravity Token Monitor', version: '0.2.2' }, {});
 
 const state = {
   data: null,
@@ -13,7 +13,7 @@ const state = {
   renderedTab: null,
   viewportWidth: window.innerWidth || 360,
   range: '7d',
-  selectedSessionId: '', // '' = auto-follow latest active session
+  selectedSessionId: '', // '' = auto-follow current conversation (fallback: latest active in global view)
   pinnedStepIdx: null,
   pinnedSeriesIdx: null,
   searchQuery: '',
@@ -543,7 +543,15 @@ function updateLiveTab(container, mountStructure) {
   if (mountStructure || !document.getElementById('live-session-select')) {
     container.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:9px;">
-        <select id="live-session-select" class="select-ctrl" style="width:100%;"></select>
+        <div class="session-picker-row">
+          <select id="live-session-select" class="select-ctrl"></select>
+          <button id="btn-back-current" type="button" class="btn btn-back-current hidden" title="切回自动跟随当前会话">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+            </svg>
+            <span>回到当前</span>
+          </button>
+        </div>
         <div id="live-hero-wrap"></div>
         <div class="card" id="live-chart-card">
           <div class="card-header">
@@ -572,6 +580,13 @@ function updateLiveTab(container, mountStructure) {
       refreshData({ fromAutoPoll: false });
     });
 
+    const backBtn = document.getElementById('btn-back-current');
+    backBtn.addEventListener('click', () => {
+      state.selectedSessionId = '';
+      state.pinnedStepIdx = null;
+      refreshData({ fromAutoPoll: false });
+    });
+
     const stepSel = document.getElementById('live-step-window');
     stepSel.addEventListener('change', (e) => {
       state.selectOpenUntil = 0;
@@ -583,14 +598,28 @@ function updateLiveTab(container, mountStructure) {
   }
 
   // Sync persistent dropdowns safely without destroying them
+  const currentCid = snap?.currentConversationId || '';
+  const autoFollowLabel = currentCid
+    ? '⚡ 自动跟随当前会话'
+    : '⚡ 自动跟随当前会话（全局: 最新活跃）';
   const sessionOpts = [
-    { value: '', label: '⚡ 自动跟随最新活跃会话' },
+    { value: '', label: autoFollowLabel },
     ...options.map((o) => ({
       value: o.id,
-      label: `[${o.shortId}] ${o.title} (${o.hitRate}%)`,
+      label: `[${o.shortId}]${currentCid && o.id === currentCid ? ' ★' : ''} ${o.title} (${o.hitRate}%)`,
     })),
   ];
   syncSelectOptions(document.getElementById('live-session-select'), sessionOpts, state.selectedSessionId);
+
+  const isViewingOther = Boolean(
+    currentCid &&
+      ((sel && sel.id !== currentCid) ||
+        (state.selectedSessionId && state.selectedSessionId !== currentCid))
+  );
+  const backBtnEl = document.getElementById('btn-back-current');
+  if (backBtnEl) {
+    backBtnEl.classList.toggle('hidden', !isViewingOther);
+  }
 
   const stepSelEl = document.getElementById('live-step-window');
   if (stepSelEl && document.activeElement !== stepSelEl) {
@@ -602,7 +631,18 @@ function updateLiveTab(container, mountStructure) {
   const stepsWrap = document.getElementById('live-steps-wrap');
 
   if (!sel) {
-    heroWrap.innerHTML = '<div class="card"><div class="empty-state">未在本地检测到 Antigravity 会话日志（transcript.jsonl）</div></div>';
+    if (snap?.currentConversationEmpty && currentCid) {
+      heroWrap.innerHTML = `
+        <div class="card">
+          <div class="empty-state">
+            <div style="font-weight:600;margin-bottom:4px;">当前会话 [${esc(currentCid.slice(0, 8))}] 暂无模型调用记录</div>
+            <div class="subtle" style="font-size:11px;">发送首条消息后自动显示实时数据；也可在上方下拉框选择其他会话查看。</div>
+          </div>
+        </div>
+      `;
+    } else {
+      heroWrap.innerHTML = '<div class="card"><div class="empty-state">未在本地检测到 Antigravity 会话日志（transcript.jsonl）</div></div>';
+    }
     chartCard.classList.add('hidden');
     stepsWrap.innerHTML = '';
     return;
@@ -636,11 +676,13 @@ function updateLiveTab(container, mountStructure) {
       `
       : '';
 
+  const heroTitle = isViewingOther ? '所选会话缓存命中率' : '当前会话缓存命中率';
+
   heroWrap.innerHTML = `
     <div class="card">
       <div class="hero-row">
         <div style="min-width:0;">
-          <div class="muted" style="font-size:11px;">当前会话缓存命中率</div>
+          <div class="muted" style="font-size:11px;">${heroTitle}</div>
           <div style="display:flex;align-items:baseline;gap:7px;margin-top:3px;flex-wrap:wrap;">
             <span class="hero-value tabular ${badgeCls}">${sel.hitRate.toFixed(1)}%</span>
             <span class="muted tabular" style="font-size:11px;">最近 ${sel.lastStepHitRate.toFixed(1)}%</span>
@@ -1002,6 +1044,7 @@ function patchSessionsList() {
     return;
   }
 
+  const currentCid = snap.currentConversationId || '';
   if (isCardTableMode()) {
     wrap.innerHTML = `
       <div class="session-card-list">
@@ -1010,7 +1053,7 @@ function patchSessionsList() {
             (r) => `
           <div class="session-card session-row" data-session-id="${esc(r.id)}">
             <div class="session-card-top">
-              <span class="session-card-title" title="${esc(r.title)}">${esc(r.title)}</span>
+              <span class="session-card-title" title="${esc(r.title)}">${currentCid && r.id === currentCid ? '<span class="tag color-good" style="margin-right:4px;">当前</span>' : ''}${esc(r.title)}</span>
               <span class="mono ${rateClass(r.hitRate)}" style="font-weight:700;flex-shrink:0;">
                 ${r.hitRate.toFixed(1)}%${r.coldAlertCount > 0 ? ` <span class="color-bad">⚠${r.coldAlertCount}</span>` : ''}
               </span>
@@ -1055,7 +1098,7 @@ function patchSessionsList() {
               <tr class="clickable session-row" data-session-id="${esc(r.id)}">
                 <td class="mono subtle">${fmtDateTime(r.updatedAt)}</td>
                 <td class="title-cell" title="${esc(r.title)}">
-                  <strong>${esc(r.title)}</strong>
+                  ${currentCid && r.id === currentCid ? '<span class="tag color-good" style="margin-right:4px;">当前</span>' : ''}<strong>${esc(r.title)}</strong>
                   <span class="subtle mono" style="margin-left:4px;">${esc(r.shortId)}</span>
                 </td>
                 <td><span class="tag">${esc(r.project)}</span></td>

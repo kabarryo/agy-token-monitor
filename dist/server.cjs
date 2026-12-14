@@ -21961,6 +21961,7 @@ function prewarmCache({ dataDir, brainDir } = {}) {
 function buildDashboardSnapshot({
   range = "7d",
   sessionId = "",
+  currentConversationId = "",
   lowHitThreshold = 50,
   prefs = {},
   brainDir
@@ -22095,8 +22096,24 @@ function buildDashboardSnapshot({
       estimatedCostUsd: Number(p.estimatedCostUsd.toFixed(4))
     };
   }).sort((a, b) => b.totalInput - a.totalInput);
-  let activeSess = sessionId ? allSessions.find((s) => s.id === sessionId) : null;
-  if (!activeSess && allSessions.length > 0) {
+  const explicitId = String(sessionId || "").trim();
+  const currentCid = String(currentConversationId || "").trim();
+  let activeSess = null;
+  let currentConversationEmpty = false;
+  if (explicitId) {
+    activeSess = allSessions.find((s) => s.id === explicitId) || null;
+    if (!activeSess && currentCid) {
+      activeSess = allSessions.find((s) => s.id === currentCid) || null;
+    }
+    if (!activeSess && allSessions.length > 0) {
+      activeSess = allSessions[0];
+    }
+  } else if (currentCid) {
+    activeSess = allSessions.find((s) => s.id === currentCid) || null;
+    if (!activeSess) {
+      currentConversationEmpty = true;
+    }
+  } else if (allSessions.length > 0) {
     activeSess = allSessions[0];
   }
   const selectedSession = activeSess ? {
@@ -22121,7 +22138,12 @@ function buildDashboardSnapshot({
     savedCostUsd: activeSess.savedCostUsd,
     steps: activeSess.steps.slice(-500)
   } : null;
-  const sessionOptions = allSessions.slice(0, 30).map((s) => ({
+  const optionBase = allSessions.slice(0, 30);
+  if (currentCid && !optionBase.some((s) => s.id === currentCid)) {
+    const cur = allSessions.find((s) => s.id === currentCid);
+    if (cur) optionBase.unshift(cur);
+  }
+  const sessionOptions = optionBase.map((s) => ({
     id: s.id,
     shortId: s.shortId,
     title: s.title,
@@ -22137,6 +22159,9 @@ function buildDashboardSnapshot({
     range,
     lowHitThreshold,
     prefs,
+    currentConversationId: currentCid,
+    currentConversationEmpty,
+    followMode: explicitId ? "manual" : currentCid ? "current" : "latest",
     summary: {
       totalFreshInput,
       totalCacheRead,
@@ -22222,15 +22247,16 @@ function formatSummaryText(snap) {
     `- \u8303\u56F4\u5185\u6C47\u603B: \u603B\u8F93\u5165 ${s.totalInput.toLocaleString()} (\u7F13\u5B58\u8BFB\u53D6 ${s.totalCacheRead.toLocaleString()}, \u65B0\u589E ${s.totalFreshInput.toLocaleString()}), \u8F93\u51FA ${s.totalOutput.toLocaleString()}, \u5E73\u5747\u7F13\u5B58\u547D\u4E2D\u7387 ${s.avgHitRate}%, \u6298\u7B97\u8D39\u7528\u7EA6 $${s.estimatedCostUsd.toFixed(2)} (\u7F13\u5B58\u8282\u7701\u7EA6 $${s.savedCostUsd.toFixed(2)}), \u6389\u7F13\u5B58\u544A\u8B66 ${s.coldAlertCount} \u6B21`
   ];
   if (sel) {
+    const sessLabel = snap.currentConversationId && sel.id === snap.currentConversationId ? "\u5F53\u524D\u4F1A\u8BDD" : snap.followMode === "manual" ? "\u6240\u9009\u4F1A\u8BDD" : "\u6700\u65B0\u6D3B\u8DC3\u4F1A\u8BDD";
     lines.push(
-      `- \u6700\u65B0\u6D3B\u8DC3\u4F1A\u8BDD [${sel.shortId}] (${sel.title}): ${sel.stepCount} \u6B65, \u7F13\u5B58\u547D\u4E2D\u7387 ${sel.hitRate}%, \u6700\u8FD1\u4E00\u6B65 ${sel.lastStepHitRate}%, \u603B\u8F93\u5165 ${sel.totalInput.toLocaleString()}, \u8F93\u51FA ${sel.output.toLocaleString()}`
+      `- ${sessLabel} [${sel.shortId}] (${sel.title}): ${sel.stepCount} \u6B65, \u7F13\u5B58\u547D\u4E2D\u7387 ${sel.hitRate}%, \u6700\u8FD1\u4E00\u6B65 ${sel.lastStepHitRate}%, \u603B\u8F93\u5165 ${sel.totalInput.toLocaleString()}, \u8F93\u51FA ${sel.output.toLocaleString()}`
     );
   }
   return lines.join("\n");
 }
 var server = new McpServer({
   name: "token-monitor",
-  version: "0.2.1"
+  version: "0.2.2"
 });
 var cachedHtml = { mtimeMs: 0, text: "" };
 function readAppHtmlCached() {
@@ -22272,6 +22298,12 @@ server.registerResource(
     };
   }
 );
+function extractCurrentConversationId(extra) {
+  const meta = extra?._meta;
+  if (!meta || typeof meta !== "object") return "";
+  const cid = meta["antigravity.google/conversation_id"] || meta["antigravity.google/root_conversation_id"];
+  return typeof cid === "string" ? cid.trim() : "";
+}
 server.registerTool(
   "open_token_monitor",
   {
@@ -22279,7 +22311,7 @@ server.registerTool(
     description: "\u6253\u5F00 Antigravity Token \u6D88\u8017\u4E0E\u7F13\u5B58\u547D\u4E2D\u7387\u5B9E\u65F6\u76D1\u63A7\u9762\u677F\uFF0C\u652F\u6301\u53F3\u4FA7\u5E38\u9A7B\u4E0E\u5168\u9875\u4EEA\u8868\u76D8\u3002",
     inputSchema: {
       range: external_exports.enum(["today", "7d", "30d", "all"]).optional().describe("\u7EDF\u8BA1\u65F6\u95F4\u8303\u56F4\uFF0C\u9ED8\u8BA4 7d"),
-      sessionId: external_exports.string().optional().describe("\u6307\u5B9A\u8981\u67E5\u770B\u7684\u4F1A\u8BDD ID\uFF0C\u7559\u7A7A\u5219\u663E\u793A\u6700\u65B0\u6D3B\u8DC3\u4F1A\u8BDD")
+      sessionId: external_exports.string().optional().describe("\u6307\u5B9A\u8981\u67E5\u770B\u7684\u4F1A\u8BDD ID\uFF0C\u7559\u7A7A\u5219\u81EA\u52A8\u8DDF\u968F\u5F53\u524D\u4F1A\u8BDD\uFF08\u5168\u5C40\u89C6\u56FE\u4E0B\u663E\u793A\u6700\u65B0\u6D3B\u8DC3\u4F1A\u8BDD\uFF09")
     },
     _meta: {
       ui: {
@@ -22293,12 +22325,13 @@ server.registerTool(
       }
     }
   },
-  async (args = {}) => {
+  async (args = {}, extra = {}) => {
     const prefs = loadPrefs();
     const range = args?.range || "7d";
     const snapshot = await buildDashboardSnapshot({
       range,
       sessionId: args?.sessionId || "",
+      currentConversationId: extractCurrentConversationId(extra),
       lowHitThreshold: prefs.lowHitThreshold,
       prefs
     });
@@ -22324,12 +22357,13 @@ server.registerTool(
       }
     }
   },
-  async (args = {}) => {
+  async (args = {}, extra = {}) => {
     const prefs = loadPrefs();
     const threshold = args?.lowHitThreshold ?? prefs.lowHitThreshold;
     const snapshot = await buildDashboardSnapshot({
       range: args?.range || "7d",
       sessionId: args?.sessionId || "",
+      currentConversationId: extractCurrentConversationId(extra),
       lowHitThreshold: threshold,
       prefs
     });

@@ -88,8 +88,14 @@ function formatSummaryText(snap) {
     `- 范围内汇总: 总输入 ${s.totalInput.toLocaleString()} (缓存读取 ${s.totalCacheRead.toLocaleString()}, 新增 ${s.totalFreshInput.toLocaleString()}), 输出 ${s.totalOutput.toLocaleString()}, 平均缓存命中率 ${s.avgHitRate}%, 折算费用约 $${s.estimatedCostUsd.toFixed(2)} (缓存节省约 $${s.savedCostUsd.toFixed(2)}), 掉缓存告警 ${s.coldAlertCount} 次`,
   ];
   if (sel) {
+    const sessLabel =
+      snap.currentConversationId && sel.id === snap.currentConversationId
+        ? '当前会话'
+        : snap.followMode === 'manual'
+          ? '所选会话'
+          : '最新活跃会话';
     lines.push(
-      `- 最新活跃会话 [${sel.shortId}] (${sel.title}): ${sel.stepCount} 步, 缓存命中率 ${sel.hitRate}%, 最近一步 ${sel.lastStepHitRate}%, 总输入 ${sel.totalInput.toLocaleString()}, 输出 ${sel.output.toLocaleString()}`
+      `- ${sessLabel} [${sel.shortId}] (${sel.title}): ${sel.stepCount} 步, 缓存命中率 ${sel.hitRate}%, 最近一步 ${sel.lastStepHitRate}%, 总输入 ${sel.totalInput.toLocaleString()}, 输出 ${sel.output.toLocaleString()}`
     );
   }
   return lines.join('\n');
@@ -97,7 +103,7 @@ function formatSummaryText(snap) {
 
 const server = new McpServer({
   name: 'token-monitor',
-  version: '0.2.1',
+  version: '0.2.2',
 });
 
 let cachedHtml = { mtimeMs: 0, text: '' };
@@ -144,6 +150,15 @@ server.registerResource(
   }
 );
 
+function extractCurrentConversationId(extra) {
+  const meta = extra?._meta;
+  if (!meta || typeof meta !== 'object') return '';
+  const cid =
+    meta['antigravity.google/conversation_id'] ||
+    meta['antigravity.google/root_conversation_id'];
+  return typeof cid === 'string' ? cid.trim() : '';
+}
+
 // 2. Main entrypoint tool (aux_pane + global + inline)
 server.registerTool(
   'open_token_monitor',
@@ -152,7 +167,7 @@ server.registerTool(
     description: '打开 Antigravity Token 消耗与缓存命中率实时监控面板，支持右侧常驻与全页仪表盘。',
     inputSchema: {
       range: z.enum(['today', '7d', '30d', 'all']).optional().describe('统计时间范围，默认 7d'),
-      sessionId: z.string().optional().describe('指定要查看的会话 ID，留空则显示最新活跃会话'),
+      sessionId: z.string().optional().describe('指定要查看的会话 ID，留空则自动跟随当前会话（全局视图下显示最新活跃会话）'),
     },
     _meta: {
       ui: {
@@ -166,12 +181,13 @@ server.registerTool(
       },
     },
   },
-  async (args = {}) => {
+  async (args = {}, extra = {}) => {
     const prefs = loadPrefs();
     const range = args?.range || '7d';
     const snapshot = await buildDashboardSnapshot({
       range,
       sessionId: args?.sessionId || '',
+      currentConversationId: extractCurrentConversationId(extra),
       lowHitThreshold: prefs.lowHitThreshold,
       prefs,
     });
@@ -199,12 +215,13 @@ server.registerTool(
       },
     },
   },
-  async (args = {}) => {
+  async (args = {}, extra = {}) => {
     const prefs = loadPrefs();
     const threshold = args?.lowHitThreshold ?? prefs.lowHitThreshold;
     const snapshot = await buildDashboardSnapshot({
       range: args?.range || '7d',
       sessionId: args?.sessionId || '',
+      currentConversationId: extractCurrentConversationId(extra),
       lowHitThreshold: threshold,
       prefs,
     });
